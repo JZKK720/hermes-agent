@@ -1,6 +1,7 @@
 # Hermes Fork Upgrade — 2026-11-30 Sync Plan
 
-Status: **plan authored; local stack already repinned and verified green**
+Status: **merge executed and verified on branch `chore/restore-upstream-ancestry`; local stack
+still on the previous (green) pin — re-pin after CI builds the merged tree**
 Scope: fork `JZKK720/hermes-agent` ⇄ upstream `NousResearch/hermes-agent`, and the local
 three-container Docker Compose stack that runs the fork GHCR image.
 
@@ -8,7 +9,8 @@ three-container Docker Compose stack that runs the fork GHCR image.
 > behind` with **261 merge conflicts**. That was an artifact of the squash-merge in PR #11:
 > it threw away the upstream ancestry, so `git merge-base` picked a commit 13 days older than
 > the last real sync. Measured against the **true** sync point the fork is
-> **97 ahead / 4703 behind with exactly 4 conflicts**. §2 proves this and §3 is the fix.
+> **97 ahead / 4703 behind with exactly 4 conflicts** merging `upstream/main`, and **1
+> conflict** merging the released tag `v0.23.5`.
 > Do not plan a merge off the 261 number.
 
 ---
@@ -17,21 +19,92 @@ three-container Docker Compose stack that runs the fork GHCR image.
 
 Everything below was measured on 2026-11-30, not recalled.
 
+### 0a. Executed: the merge is done
+
+Branch `chore/restore-upstream-ancestry`, 3 commits on top of `0652c00398`:
+
+| Commit | What |
+|---|---|
+| `8361266698` | `.env.bak*` ignore rule + this plan |
+| `8561b1a760` | **ancestry reconnect** — tree byte-identical, adds the `081e8d9b75` parent edge |
+| `6a5dfd023f` | **merge** upstream `v0.23.5` (`a428f5344f`), 1 conflict resolved |
+
+| Measure | Before | After |
+|---|---|---|
+| commits behind `upstream/main` | 6,430 | **619** |
+| merge-base vs upstream | `abeeef4d49` (2026-11-13, **stale**) | `081e8d9b75` (true sync point) |
+| `v0.23.5` an ancestor | no | **yes** |
+| conflicts merging `v0.23.5` | **205** | **1** (resolved) |
+| version stamp `python -m scripts.releases.distance` | `0.23.1+6533.g0652c00` (wrong base tag) | **`0.23.5+100.g6a5dfd0`** |
+| release tags reachable | up to `v2026.9.21` | up to **`v2026.9.24`** |
+| `_config_version` | 53 | **54** (upstream bump; see 0c) |
+
+Gates that passed on the merged tree:
+
+| Gate | Result |
+|---|---|
+| `python -m compileall -q hermes_cli gateway agent tools plugins` | exit 0 |
+| `docker compose -f <each of 3 lanes> config --quiet` | 0, 0, 0 |
+| `scripts/run_tests.sh tests/gateway/test_api_server.py tests/gateway/test_api_server_redact_error_text.py` | **120 passed, 0 failed** — matches plan 008's baseline exactly |
+| `scripts/run_tests.sh` weixin suite + `tests/hermes_cli/test_web_server.py` | 252 passed, **3 failed**, 5 skipped |
+| fork-only symbols after merge | `normalise_ilink_base_url` ×3, `/v1/audio/speech` ×3, `WeixinOnboardingStart` ×3, `startWeixinOnboarding` ×2 — all survived |
+
+The `8789` count in `docker-compose.upstream.yml` is 1 and it is a **comment** describing its
+removal, not a port.
+
+### 0b. The 3 test failures are pre-existing, not merge damage
+
+`tests/gateway/test_weixin_qr_session.py::TestWeixinQRSessionManagerBackgroundTask` fails 3
+tests. Proven pre-existing by running the identical command on `HEAD^1` (the tree before the
+merge) in a detached worktree: **same 3 failures**.
+
+Cause: `weixin_qr_session.py` logs `weixin QR: failed to render PNG: No module named 'qrcode'`
+— the **test venv** does not install the `messaging` extra, and `qrcode==7.4.2` is declared
+only under `messaging` / `dingtalk` / `feishu` in `pyproject.toml`. The **production image is
+fine**: `Dockerfile` installs `--extra messaging`, and
+`docker exec hermes-gateway python3 -c "import qrcode"` resolves
+`/opt/hermes/.venv/lib/python3.14/site-packages/qrcode/__init__.py`. (A probe using
+`qrcode.__version__` reports `AttributeError` because 7.4.2 has no `__version__` attribute —
+that is a bad probe, not a missing package.)
+
+Do not "fix" this by adding `qrcode` to core dependencies: that widens the core surface for a
+test-environment gap. Fix the test environment (add `messaging` to the test extra list) or
+skip those three on a venv without it.
+
+### 0c. The 53 → 54 migration is behaviour-preserving for this host
+
+`v0.23.5` bumps `_config_version` to 54. `_migrate_to_54` only drops
+`prompt_caching.cache_ttl: 5m` when that line is byte-identical to the installer template
+(`_TEMPLATE_CACHE_TTL_LINE` requires the trailing comment
+`# use "1h" for long sessions with pauses between turns`). This host's `data/config.yaml`
+carries the bare line:
+
+```yaml
+prompt_caching:
+  cache_ttl: 5m
+```
+
+so `seeded=False`, the pin is **kept**, and the migration only prints a notice. No prompt-cache
+cost change. If that comment were present, the migration would delete the pin and move the
+session to `auto` (1h human-paced / 5m machine-paced) — check this again on any future bump.
+
+### 0d. Pre-merge baseline (for contrast)
+
 | Fact | Value | How |
 |---|---|---|
 | Local `main` == `origin/main` | yes, both `0652c00398` | `git rev-list --left-right --count main...origin/main` → `0  0` |
-| Working tree | clean except 6 untracked scratch files (§8) | `git status --short` |
 | Last real upstream sync | `081e8d9b75` (2026-11-13 20:52 -0800) | second parent of the discarded merge `d821d85008` |
 | Commits behind upstream (true) | **4,703** | `git rev-list --count 081e8d9b75..upstream/main` |
-| Commits behind (as reported by git) | 6,430 | `git rev-list --count origin/main..upstream/main` — inflated by the §2 bug |
+| Commits behind (as git reported) | 6,430 | inflated by the §2 bug |
 | Fork-only commits since true sync | 97 (85 `git cherry` `+`, 0 `-`) | `git rev-list --count 081e8d9b75..origin/main` |
-| Merge conflicts (true base) | **4 entries / 3 files** | `git merge-tree --merge-base=081e8d9b75` |
-| Merge conflicts (what git reports) | 261 entries / 242 paths | `git merge-tree` with the wrong base |
-| Config schema | `_config_version` 53 on disk **and** both images | `DEFAULT_CONFIG` read inside each image |
+| Merge conflicts (true base, `upstream/main`) | **4 entries / 3 files** | `git merge-tree --merge-base=081e8d9b75` |
+| Merge conflicts (true base, `v0.23.5`) | **1 entry / 1 file** | same |
+| Merge conflicts (wrong base) | 261 entries / 242 paths | `git merge-tree` with `abeeef4d49` |
+| Config schema | `_config_version` 53 on disk, both images | `DEFAULT_CONFIG` read inside each image |
 | Upstream head | `64a0dbbced` (2026-11-29) | `git log -1 upstream/main` |
 | Upstream release line | `v0.23.5` published 2026-11-28 (Docker Hub `latest` = same digest) | Docker Hub v2 API |
 | Fork GHCR image from `main` | `sha256:01d6030571…`, stamp `0.23.1+6533.g0652c00` | `python scripts/ghcr_tags.py --digest sha-0652c00` + `install-stamp.json` |
-| Upstream on GHCR | **does not exist** — `ghcr.io/nousresearch/hermes-agent` → HTTP 401 | `python scripts/ghcr_tags.py --repository nousresearch/hermes-agent` |
+| Upstream on GHCR | **does not exist** — 401 | `python scripts/ghcr_tags.py --repository nousresearch/hermes-agent` |
 
 ### Already done this session — the local stack is current
 
@@ -118,73 +191,39 @@ so the next CI stamp reads `0.23.x` from the real base instead of `0.23.1`.
 
 ## 3. Task list
 
-### Task 1 — Land the ancestry reconnect on `main`
+### Task 1 — Land the ancestry reconnect on `main` — **EXECUTED**
 
-- [ ] **Step 1: Confirm the current state is unchanged**
+Done on branch `chore/restore-upstream-ancestry` as `8561b1a760` (parents
+`8361266698` + `081e8d9b75`, tree identical to its first parent — `git diff --stat HEAD^1 HEAD`
+is empty). What remains is the PR and the merge style:
 
-```bash
-cd /d/users/joeyzh/github-pr/hermes-agent
-git fetch origin --prune && git fetch upstream --prune
-git rev-parse --short main origin/main        # both 0652c00398
-git worktree list                              # only the main checkout
-```
-
-- [ ] **Step 2: Build the reconnect commit on a branch, not on `main`**
+- [ ] **Step 1: Push and open the PR**
 
 ```bash
-git checkout -b fix/restore-upstream-ancestry origin/main
-git commit-tree "$(git rev-parse HEAD^{tree})" \
-  -p HEAD -p 081e8d9b75 \
-  -m "chore: restore upstream ancestry dropped by the PR #11 squash
-
-PR #11 squash-merged a branch whose content included a real merge commit
-(d821d85008) with upstream's 081e8d9b75 as its second parent. The squash kept
-the tree and threw the edge away, so git merge-base fell back to abeeef4d49 —
-a commit from before the sync — and every sync since has re-walked 1,727
-already-merged upstream commits.
-
-That is not cosmetic. Measured against abeeef4d49 this fork reports 6,430
-commits behind and 261 merge conflicts across 242 paths; against the true sync
-point it is 4,703 behind and 4 conflicts in 3 files. The inflated numbers make
-a routine sync look like a rewrite and hide the real, small conflict surface.
-
-The tree is byte-identical to origin/main; only the parent edge changes. The
-release tags v2026.9.11..v2026.9.24 come back into ancestry too, so
-scripts/releases/distance.py stops stamping images from v2026.9.21.
-
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
-```
-
-- [ ] **Step 3: Prove the tree is unchanged and the ancestry is fixed**
-
-```bash
-test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse origin/main^{tree})" && echo "tree identical"
-git merge-base --all HEAD upstream/main                       # 081e8d9b75b2bedae297a89232b04ef9be7b26a0
-git merge-tree --write-tree --name-only HEAD upstream/main 2>&1 | grep -c CONFLICT   # 4
-```
-
-- [ ] **Step 4: Open the PR and merge it with a merge commit, never a squash**
-
-The reconnect only survives a **merge** commit (or a rebase, which would preserve the second
-parent's reachability through the tag graph but not the parent edge). Squash-merging this PR
-re-introduces the exact bug it fixes.
-
-```bash
-git push -u origin fix/restore-upstream-ancestry
+git push -u origin chore/restore-upstream-ancestry
 gh pr create --repo JZKK720/hermes-agent --base main \
-  --title "chore: restore upstream ancestry dropped by the PR #11 squash" --body-file /tmp/body.md
-gh pr merge --merge --delete-branch      # NOT --squash, NOT --rebase
+  --title "chore: sync fork with upstream v0.23.5 and restore the dropped ancestry" \
+  --body-file /tmp/body.md
 ```
 
-- [ ] **Step 5: Re-measure from the merged `main`**
+- [ ] **Step 2: Merge with `--merge`, never `--squash` or `--rebase`**
+
+```bash
+gh pr merge --merge --delete-branch
+```
+
+A squash has no parent edge to keep, so it would reproduce the exact bug these commits fix.
+This is the one merge-style decision that matters on this repo.
+
+- [ ] **Step 3: Re-measure from the merged `main`**
 
 ```bash
 git checkout main && git pull --ff-only
-python scripts/fork_sync_facts.py    # after fixing Task 2's default
+python scripts/fork_sync_facts.py
 ```
 
-Expected: `merge-base = 081e8d9b75`, `commits behind upstream = 4703`,
-`fork-only patches = 97 '+'  0 '-'`, `merge conflict-free = NO` with **4** conflict lines.
+Expected: `merge-base = 081e8d9b75`, `commits behind upstream = 619`,
+`fork-only patches = 97 '+'  0 '-'`, `merge conflict-free = YES`.
 
 ---
 
@@ -222,143 +261,74 @@ so it is a contract, not a change-detector.
 
 ---
 
-### Task 3 — Resolve the 4 real conflicts
+### Task 3 — Resolve the 4 real conflicts — **EXECUTED for v0.23.5 (1 conflict)**
 
-Three files, all small. **Keep both sides** in every case; none of these is a "pick one".
+Merging the **released tag `v0.23.5`** collides in exactly one file. The other three conflicts
+below only appear when merging `upstream/main`, because the weixin plugin deletion
+(`880c95e7fa`) and the docs rewrite landed after the tag.
 
-- [ ] **Step 1: `plugins/platforms/weixin/adapter.py` — modify/delete**
+- [x] **`hermes_cli/web_routers/messaging.py` — RESOLVED**
 
-Upstream `880c95e7fa refactor(weixin): Weixin leaves core for the official weixin plugin`
-deletes the bundled copy. The fork **still relies on the bundled copy**: the running gateway
-loads `hermes_plugins.platforms__weixin.adapter` from
-`/opt/hermes/plugins/platforms/weixin`, and `hermes plugins list` reports
-`weixin-platform … bundled`. The fork also carries 45 lines upstream does not have — the
-`normalise_ilink_base_url()` fix for iLink handing back `ilinkai.wechat.com`.
-
-Resolution: **keep the file**. Run `git add plugins/platforms/weixin/adapter.py` and leave the
-content as the fork has it. Do **not** delete it to "follow upstream": the fork's QR onboarding
-(`hermes_cli/web_server_messaging.py`, `gateway/platforms/weixin_qr_session.py`) imports from
-`gateway.platforms.weixin_qr_session` and expects the bundled plugin to register the platform.
-
-- [ ] **Step 2: `hermes_cli/web_routers/messaging.py` — 2 content hunks**
-
-Both are additive imports/models. Keep both sides.
-
-Hunk 1 must end up with `redact_key` **and** the catalog imports:
+Both sides kept; verified against source that every name exists:
 
 ```python
 from hermes_cli.catalog_platform_listing import (
-    available_catalog_platforms,
-    install_catalog_platform,
-    platform_list_signature,
+    available_catalog_platforms, install_catalog_platform, platform_list_signature,
 )
 from hermes_cli.config import OPTIONAL_ENV_VARS, get_env_path, redact_key
-from hermes_cli.process_identity import release_process_group_once_empty, spawn_owned
-from hermes_constants import get_hermes_home, get_process_hermes_home
-```
-
-Verified present upstream: `redact_key` at `hermes_cli/config.py:2711`,
-`get_process_hermes_home` at `hermes_constants.py:257`. Keep the fork's explanatory comment
-about the two homes.
-
-Hunk 2 keeps both model sets:
-
-```python
+...
 from hermes_cli.web_models import (
     MessagingCatalogInstall, MessagingPlatformUpdate, TelegramOnboardingApply, TelegramOnboardingStart,
     WhatsAppOnboardingApply, WhatsAppOnboardingStart, WeixinOnboardingApply, WeixinOnboardingStart,
 )
 ```
 
-`WeixinOnboardingStart` / `WeixinOnboardingApply` are fork-only additions in
-`hermes_cli/web_models.py` (+7 lines) and are not in upstream's `web_models.py`, so they must
-travel with the fork side.
+`redact_key` still exists upstream (`hermes_cli/config.py:2719` in `v0.23.5`), and the
+`WeixinOnboarding{Start,Apply}` models are fork additions that are still present.
 
-- [ ] **Step 3: `tests/gateway/test_api_server.py` — 1 content hunk, both sides large**
+The three conflicts that only `upstream/main` produces — keep both sides, do not pick one:
 
-HEAD side: 138 lines, the fork's `/v1/audio/transcriptions` test class. Upstream side: 2 lines,
-a section header for `/v1/toolsets`. **Keep both**: the audio routes are fork-only
-(upstream `api_server.py` has no `v1/audio` at all), so its tests must stay, and upstream's
-`TestToolsetsEndpoint` class follows immediately after the marker.
+- `plugins/platforms/weixin/adapter.py` — **modify/delete**. Upstream deletes the bundled copy;
+  the fork still loads it (`hermes plugins list` → `weixin-platform … bundled`) and carries 45
+  lines upstream lacks (`normalise_ilink_base_url`). **Keep the file.**
+- `tests/gateway/test_api_server.py` — HEAD 138 lines of fork `/v1/audio/*` tests vs upstream's
+  2-line section header. **Keep both.**
+- `website/docs/user-guide/messaging/weixin.md` — take upstream's plugin framing, keep the
+  fork's dashboard QR "Option A" section.
 
-- [ ] **Step 4: `website/docs/user-guide/messaging/weixin.md` — 1 content hunk**
-
-Upstream rewrote the page around the plugin ("no longer part of Hermes core", installed by
-default). The fork's side documents the dashboard QR flow (Option A) which the fork ships.
-Resolution: take upstream's new framing and **keep the dashboard Option A** section, because
-the fork's `/api/messaging/weixin/onboarding/*` routes and `ChannelsPage.tsx` Set-up-with-QR
-button exist and work (verified 200/401 behaviour on 9119 this session).
-
-- [ ] **Step 5: Prove nothing was lost**
+- [x] **Prove nothing was lost** — on the merged tree:
 
 ```bash
-git grep -c "normalise_ilink_base_url" -- plugins/platforms/weixin/adapter.py   # ≥ 3
-git grep -c "_handle_audio" -- gateway/platforms/api_server.py                  # 4
-git grep -c "WeixinOnboardingStart" -- hermes_cli/web_models.py                 # ≥ 1
-git grep -c "MessagingCatalogInstall" -- hermes_cli/web_routers/messaging.py    # ≥ 1
-git diff --check                                                               # silent
-git grep -n '^<<<<<<< \|^>>>>>>> ' -- '*.py' '*.ts' '*.tsx' '*.md'              # silent
+git grep -c "normalise_ilink_base_url" plugins/platforms/weixin/adapter.py   # 3
+git grep -c "/v1/audio/speech"        gateway/platforms/api_server.py        # 3
+git grep -c "WeixinOnboardingStart"   hermes_cli/web_models.py               # 1
+git grep -c "startWeixinOnboarding"   web/src/pages/ChannelsPage.tsx         # 1
 ```
+
+One casualty worth knowing about: `tests/gateway/test_api_server.py::TestRedactApiErrorText`
+disappears from that file because upstream moved it to
+`tests/gateway/test_api_server_redact_error_text.py` (all 3 tests intact). That is why the
+single-file count drops 120 → 117; running both files gives **120 passed**, the true baseline.
 
 ---
 
-### Task 4 — Decide the target, then merge
+### Task 4 — Decide the target, then merge — **EXECUTED (`v0.23.5`)**
 
-- [ ] **Step 1: Pick the target deliberately**
+- [x] **Target chosen: `v0.23.5` (`a428f5344f`, 2026-11-27)**
 
-| Option | Behind | Trade-off |
+The measured conflict surface decides it:
+
+| Target | Behind | Conflicts |
 |---|---|---|
-| `upstream/main` @ `64a0dbbced` | 4,703 | newest; upstream is mid-cycle on `v0.23.6` RCs (`rc.1-v0.23.6`, `rc.2-v0.23.6`, both tagged, plus an `abandoned-rc.2`) |
-| tag `v0.23.5` | fewer | released, image published to Docker Hub — but **not** to GHCR, so the fork still has to build its own image |
+| `v0.23.5` | 4,086 from the pre-merge tip | **1** |
+| `upstream/main` @ `64a0dbbced` | 4,703 | 4 |
 
-Recommendation: **`v0.23.5`** — the fork builds from source anyway, so there is no image
-advantage to `main`, and a released tag means the fork's catalog `requires_hermes` gates line
-up with a shipped version. `upstream/main` is acceptable if a specific fix is needed; it just
-buys RC churn.
+`v0.23.5` is strictly better here: it is a released tag (so catalog `requires_hermes` gates
+line up with a shipped version), it avoids `v0.23.6` RC churn, and merging it collides in one
+additive file instead of three. Reaching `upstream/main` later is a second, 619-commit
+incremental merge — the ancestry is now correct, so that is cheap.
 
-```bash
-git checkout -b sync/upstream-20261130 main
-git merge --no-ff v0.23.5 -m "merge: sync fork with upstream v0.23.5 (2026-11-28)
-
-Merge, never squash — see docs/plans/009 §2 for why the last squash cost 261
-phantom conflicts.
-
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
-```
-
-- [ ] **Step 2: Resolve per Task 3, then measure the delta**
-
-```bash
-python scripts/fork_sync_facts.py --base origin/main
-docker compose -f docker-compose.yml config --quiet && echo compose-ok
-docker compose -f docker-compose.upstream.yml config --quiet && echo compose-ok
-docker compose -f docker-compose.windows.yml config --quiet && echo compose-ok
-```
-
-- [ ] **Step 3: Expect a config-schema migration, and check it before deploying**
-
-`_config_version` is **53** today on disk and in both images. A jump to `v0.23.5` will very
-likely raise upstream's `DEFAULT_CONFIG["_config_version"]`. Check *before* redeploying:
-
-```bash
-docker run --rm --entrypoint python3 <new-image> \
-  -c "from hermes_cli.config import DEFAULT_CONFIG; print(DEFAULT_CONFIG['_config_version'])"
-```
-
-If it is above 53, the first gateway start auto-migrates `data/config.yaml`. **Back it up
-first** — `data/config.yaml.bak-20261130` — and diff after the start. Migration is the one
-operation that mutates the file the whole runtime depends on.
-
-- [ ] **Step 4: Catalog gates move with the version**
-
-Upstream `plugin-catalog/` now has 16 entries requiring `>=0.23.2`, 19 requiring `>=0.23.3`,
-and 11 requiring `>=0.23.4`; today's image stamps `0.23.1`, so those plugins are invisible.
-Task 1 restores the real base version, which is the cheapest way to unlock them. Verify after:
-
-```bash
-docker exec hermes-gateway hermes plugins list | head -20
-docker exec hermes-gateway hermes --version
-```
+Merged with `git merge --no-ff v0.23.5` → `6a5dfd023f`.
 
 ---
 
