@@ -14,6 +14,7 @@ export const PROFILE_SCOPED_PREFIXES = [
   "/api/env",
   "/api/mcp",
   "/api/messaging/platforms",
+  "/api/messaging/catalog",
   "/api/messaging/telegram/onboarding",
   "/api/messaging/whatsapp/onboarding",
   // Fork: the dashboard QR onboarding writes the selected profile's weixin
