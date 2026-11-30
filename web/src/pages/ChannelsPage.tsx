@@ -1627,7 +1627,7 @@ function WeixinOnboardingPanel({
   setRestartNeeded,
   showToast,
 }: {
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<unknown>;
   onRestartNeeded: () => void;
   platform: MessagingPlatform;
   setRestartNeeded: (needed: boolean) => void;
