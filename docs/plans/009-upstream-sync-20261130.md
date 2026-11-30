@@ -19,7 +19,7 @@ three-container Docker Compose stack that runs the fork GHCR image.
 
 Everything below was measured on 2026-11-30, not recalled.
 
-### 0a. Executed: the merge is landed on `main`
+### 0a. Executed and deployed: `v0.23.5` is live
 
 PR **#12** merged with `--merge` (not squash) as `a775dba28e`, so the restored ancestry
 **survived the GitHub merge** — verified: `git merge-base --is-ancestor v0.23.5 HEAD` → exit 0.
@@ -33,6 +33,49 @@ Commits on `main`:
 | `6a5dfd023f` | **merge** upstream `v0.23.5` (`a428f5344f`), 1 conflict resolved |
 | `72a71fac9b` | this plan, with the executed results |
 | `a775dba28e` | PR #12 merge commit |
+| `c2960e7354` | plan update |
+| `99892f2442` | **`fix(web)`**: the TS2322 the textual merge could not see |
+
+CI run **`46374573543`** (success) published
+`ghcr.io/jzkk720/hermes-agent@sha256:2f14c2ca…`, stamp **`0.23.5+104.g99892f2`**,
+`baseVersion 0.23.5`, `dirty: false`, `revision` == `99892f2442`. That digest is **deployed**.
+
+### 0b. The first build failed — a conflict git could not flag
+
+Run `46373514857` died in the frontend stage:
+
+```
+src/pages/ChannelsPage.tsx:770:21 - error TS2322:
+Type '() => Promise<MessagingPlatform[] | undefined>' is not assignable
+to type '() => Promise<void>'.
+```
+
+Both sides changed `ChannelsPage.tsx` in **different regions**, so `merge-tree` reported it
+clean and the merge auto-resolved it. But `v0.23.5` changed `load()` to resolve the platform
+list while the fork's `WeixinOnboardingPanel` still declared `onChanged: () => Promise<void>`
+— the two sibling panels already used `Promise<unknown>`. Textually clean, type-broken.
+
+**A clean `merge-tree` is not proof the tree compiles.** The image build is the only gate that
+catches this class, which is why Task 5's CI step is not optional. Fixed in `99892f2442`.
+
+### 0c. Post-deploy smoke — all green on `v0.23.5`| Probe | Result |
+|---|---|
+| `docker compose ps` | 3/3 healthy; gateway `FailingStreak 0` |
+| running image | `sha256:2f14c2ca…` == pinned digest |
+| `hermes --version` | `v0.23.5+104.g99892f2 (2026.9.24) · upstream 99892f24` |
+| `Config.Cmd` | `["gateway","run"]` / `["dashboard","--host","0.0.0.0","--port","9119","--no-open"]` |
+| `9119/api/status` | **200**; `version 0.23.5`, `config 54/54`, gateway `running`, 3/3 platforms `connected` |
+| `8642/health` | 200 |
+| `POST /v1/chat/completions` | real completion, `"V0235-OK"` |
+| `POST /v1/audio/speech` | **200**, 11,232 B, `audio/mpeg` (fork-only route intact) |
+| `9119/api/config` no creds | **401** (auth gate alive) |
+| `_config_version` on disk | **54** (migrated from 53) |
+| `prompt_caching.cache_ttl` | **`5m` preserved** — the pin survived the migration |
+| `docker port hermes-postgres` | `127.0.0.1:5433` |
+| `port: 8789` drift grep | clean |
+| `/opt/data` owner | `10000:10000` |
+| runtime state | `state.db` 21,602,304 B; 16 sessions; 36 skills; 4 memories; postgres `select 1` → 1 |
+| `hermes plugins list` | `weixin-platform … bundled` — the fork's copy, not the catalog one |
 
 | Measure | Before | After |
 |---|---|---|
@@ -57,7 +100,7 @@ Gates that passed on the merged tree:
 The `8789` count in `docker-compose.upstream.yml` is 1 and it is a **comment** describing its
 removal, not a port.
 
-### 0b. The 3 test failures are pre-existing, not merge damage
+### 0e. The 3 test failures are pre-existing, not merge damage
 
 `tests/gateway/test_weixin_qr_session.py::TestWeixinQRSessionManagerBackgroundTask` fails 3
 tests. Proven pre-existing by running the identical command on `HEAD^1` (the tree before the
@@ -76,7 +119,7 @@ Do not "fix" this by adding `qrcode` to core dependencies: that widens the core 
 test-environment gap. Fix the test environment (add `messaging` to the test extra list) or
 skip those three on a venv without it.
 
-### 0c. The 53 → 54 migration is behaviour-preserving for this host
+### 0f. The 53 → 54 migration is behaviour-preserving for this host
 
 `v0.23.5` bumps `_config_version` to 54. `_migrate_to_54` only drops
 `prompt_caching.cache_ttl: 5m` when that line is byte-identical to the installer template
@@ -93,7 +136,7 @@ so `seeded=False`, the pin is **kept**, and the migration only prints a notice. 
 cost change. If that comment were present, the migration would delete the pin and move the
 session to `auto` (1h human-paced / 5m machine-paced) — check this again on any future bump.
 
-### 0d. Pre-merge baseline (for contrast)
+### 0g. Pre-merge baseline (for contrast)
 
 | Fact | Value | How |
 |---|---|---|
