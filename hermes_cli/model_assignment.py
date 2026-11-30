@@ -128,11 +128,8 @@ def validated_main_model_selection(
         # ladder uses): without it the bare-custom completion in ``_bare_custom_provider_def``
         # got an empty string and the pick died as "Unknown provider 'custom'" even though the
         # configured route (model.provider=custom + model.base_url) was perfectly valid.
-        from hermes_cli.runtime_provider import _config_base_url_trustworthy_for_bare_custom
-
         configured_url = str(model_cfg.get("base_url") or "").strip()
-        if configured_url and _config_base_url_trustworthy_for_bare_custom(
-                configured_url, str(model_cfg.get("provider") or "")):
+        if _base_url_reusable_for_bare_custom(configured_url, str(model_cfg.get("provider") or "")):
             base_url = configured_url
     # An explicit endpoint must not resolve through the configured providers: the legacy
     # bare-``custom`` recovery in ``resolve_custom_provider`` would bind the FIRST named entry, and
@@ -179,19 +176,87 @@ def apply_main_model_assignment(model_cfg: Any, result: ModelSwitchResult, api_k
     the one inline credential the runtime reads (``model.api_key``); the legacy ``api`` alias is
     dropped so a stale secret cannot shadow it.
 
+    A virtual provider (``moa``) contributes no endpoint: its base_url is a sentinel the runtime
+    never dials. Persisting it would overwrite the user's real endpoint and make the pick back to
+    Custom unresolvable (``Unknown provider 'custom'``) — ``moa`` is neither ``custom`` nor a
+    local-server alias, so the bare-custom trust rule rejects the preserved URL. Keep the last
+    real one: the MoA runtime ignores ``model.base_url`` entirely.
+
     Returns a new dict."""
     from hermes_cli.config_backend import supports_file_tooling
     from hermes_cli.model_switch import apply_model_selection, remote_model_selection_guard
 
     before = model_cfg
+    carried_base_url = (
+        _last_real_base_url(model_cfg) if _is_virtual_provider(result.target_provider) else "")
     # Remote Config: the caller saves the effective block as a whole document, so a cleared
     # inherited key must be masked (null), and a locked route key refuses the whole assignment.
     model_cfg = apply_model_selection(model_cfg, result, mask_cleared=not supports_file_tooling())
+    if carried_base_url:
+        model_cfg["base_url"] = carried_base_url
     if api_key.strip():
         model_cfg["api_key"] = api_key.strip()
         drop_model_key(model_cfg, "api")
     remote_model_selection_guard(before, model_cfg)
     return model_cfg
+
+
+def _base_url_reusable_for_bare_custom(base_url: str, cfg_provider: str) -> bool:
+    """Whether ``base_url`` may back a bare ``custom`` pick once ``cfg_provider`` is considered.
+
+    Two ways, and the second is the virtual-provider case:
+
+    * the runtime's own rule (:func:`_config_base_url_trustworthy_for_bare_custom`) — the YAML
+      provider already resolves to custom/local, or the URL is loopback;
+    * the YAML provider is a **virtual overlay** (``moa``). It has no endpoint of its own: the
+      stored URL was never that provider's, it is the user's own endpoint which selecting the
+      overlay displaced (``moa://local`` is a sentinel nothing dials). Adopting it back is the
+      round trip, not a hijack — the property the trust rule exists to protect (#14676) is
+      untouched because a REAL provider's stale URL still fails the first branch.
+    """
+    from hermes_cli.runtime_provider import _config_base_url_trustworthy_for_bare_custom
+
+    url = (base_url or "").strip()
+    if not url:
+        return False
+    if _config_base_url_trustworthy_for_bare_custom(url, cfg_provider):
+        return True
+    return _is_virtual_provider(cfg_provider)
+
+
+def _is_virtual_provider(provider: Any) -> bool:
+    """Whether *provider* routes through a ``moa``-style virtual overlay (no dialable endpoint)."""
+    from hermes_cli.providers import hermes_overlays, normalize_provider
+
+    name = str(provider or "").strip().lower()
+    if not name:
+        return False
+    try:
+        overlay = hermes_overlays().get(normalize_provider(name))
+    except Exception:
+        return False
+    return getattr(overlay, "auth_type", "") == "virtual"
+
+
+def _last_real_base_url(model_cfg: Any) -> str:
+    """The endpoint a virtual-provider assignment must not discard, or ``""``.
+
+    Only a real (non-sentinel) URL is worth carrying, and a reusable one at that: a stale
+    OpenRouter/Z.ai base_url must not become the way back to bare ``custom`` (#14676).
+    """
+    if not isinstance(model_cfg, dict):
+        return ""
+    url = str(model_cfg.get("base_url") or "").strip()
+    if not url or _is_virtual_sentinel(url):
+        return ""
+    if not _base_url_reusable_for_bare_custom(url, str(model_cfg.get("provider") or "")):
+        return ""
+    return url
+
+
+def _is_virtual_sentinel(url: str) -> bool:
+    """``scheme://`` markers a virtual provider uses instead of a dialable endpoint."""
+    return "://" in url and url.split("://", 1)[0].strip().lower() == "moa"
 
 
 def apply_inherited_model_assignment(model_cfg: Any, inherited: dict) -> dict:
