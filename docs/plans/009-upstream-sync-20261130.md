@@ -19,15 +19,20 @@ three-container Docker Compose stack that runs the fork GHCR image.
 
 Everything below was measured on 2026-11-30, not recalled.
 
-### 0a. Executed: the merge is done
+### 0a. Executed: the merge is landed on `main`
 
-Branch `chore/restore-upstream-ancestry`, 3 commits on top of `0652c00398`:
+PR **#12** merged with `--merge` (not squash) as `a775dba28e`, so the restored ancestry
+**survived the GitHub merge** — verified: `git merge-base --is-ancestor v0.23.5 HEAD` → exit 0.
+
+Commits on `main`:
 
 | Commit | What |
 |---|---|
 | `8361266698` | `.env.bak*` ignore rule + this plan |
 | `8561b1a760` | **ancestry reconnect** — tree byte-identical, adds the `081e8d9b75` parent edge |
 | `6a5dfd023f` | **merge** upstream `v0.23.5` (`a428f5344f`), 1 conflict resolved |
+| `72a71fac9b` | this plan, with the executed results |
+| `a775dba28e` | PR #12 merge commit |
 
 | Measure | Before | After |
 |---|---|---|
