@@ -19,7 +19,7 @@ model:
 # =============================================================================
 terminal:
   backend: "local"
-  cwd: "/opt/data/workspace"
+  cwd: "/workspace"
   timeout: 180
   lifetime_seconds: 300
 
