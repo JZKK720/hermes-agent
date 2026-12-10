@@ -1,5 +1,5 @@
 ---
-description: "Use when syncing this fork with upstream main, comparing fork divergence, keeping the deployment wrapper aligned with the published upstream nousresearch/hermes-agent image, preserving data/.env credentials and Postgres state, or smoke-testing container updates."
+description: "Use when syncing this fork with upstream main, comparing fork divergence, keeping the deployment wrapper aligned with its published digest-pinned GHCR image, preserving data/.env credentials and Postgres state, or smoke-testing container updates."
 name: "Fork Maintenance"
 applyTo:
   - "docker-compose.yml"
@@ -31,7 +31,13 @@ applyTo:
 - All three Compose lanes default to the same immutable fork image, `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`. `HERMES_FORK_IMAGE` remains an explicit override for image testing; leaving it unset must resolve to the pinned tag and digest rather than `latest`.
 - The fork publishes its own GHCR image via [fork-ghcr-publish workflow](../workflows/fork-ghcr-publish.yml), which builds from the fork's source (upstream + Weixin QR onboarding + dashboard auth) on every push to main. Publishing a newer image does not advance the deployment pin automatically.
 - When advancing the fork image, update `docker-compose.yml`, `docker-compose.upstream.yml`, `docker-compose.windows.yml`, `tests/deploy/test_compose_image_pin.py`, and the active operator docs/instructions that state the pin (`README.md`, `INSTALL.md`, `quick-deploy.instructions.md`, `fork-sync-update.instructions.md`, and `docker-deployment-docs.instructions.md`) together. Keep both the source tag and digest, then run the canonical image-pin test plus `docker compose config --quiet` and `docker compose config --images` for every lane.
-- Preserve loopback-only host publication of the authenticated gateway: [docker-compose.yml](../../docker-compose.yml) and [docker-compose.upstream.yml](../../docker-compose.upstream.yml) bind `8642` and `8644` to `127.0.0.1`; in-stack consumers continue to use `hermes-gateway:8642`.
+- Preserve loopback-only host publication of the authenticated gateway:
+  [docker-compose.yml](../../docker-compose.yml) and
+  [docker-compose.upstream.yml](../../docker-compose.upstream.yml) bind
+  `127.0.0.1:8642:8642` and `127.0.0.1:8644:8644`; in-stack consumers continue
+  to use `hermes-gateway:8642`. The `8644` mapping is present, but the webhook
+  platform remains inactive until enabled. All-interface publication is
+  explicit opt-in only.
 - For routine stack refreshes in this fork, prefer `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans`; do not switch to `--build` or a mutable image tag unless the user is explicitly testing image contents.
 - Treat [docker-compose.upstream.yml](../../docker-compose.upstream.yml) as the preferred pulled-image refresh lane for this fork when keeping fork-local mounts and state with the pinned published image.
 - Re-check whether the default [docker/hermes-config.yaml](../../docker/hermes-config.yaml) mount and any optional overlays are still necessary; they preserve the fork wrapper but can also block future upstream behavior changes.
@@ -45,7 +51,7 @@ applyTo:
 ## Smoke Test Expectations
 
 - After editing compose or deployment docs, validate with `docker compose config`.
-- For upstream-image stacks, use `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans`.
+- For pinned fork-image stacks, use `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans`.
 - Check `docker compose ps`, the dashboard health endpoint `http://127.0.0.1:9119/api/status`, and the agent API `http://127.0.0.1:8642/v1/models` when available.
 - Report any step that would change credentials, rebuild volumes, or replace mounted config before doing it.
 ## Gateway container exiting 75 / "Another gateway already owns this host"

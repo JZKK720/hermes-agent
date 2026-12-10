@@ -245,9 +245,10 @@ and step 6 (QR login) may be needed manually.
 ## Post-sync port consistency check
 
 After pulling, verify that `docker-compose.yml` and
-`docker-compose.upstream.yml` expose the same gateway ports. The
-canonical set is `8642` (API server, which also serves `/health`), and `8644` (webhook).
-If they diverge, sync `docker-compose.yml` to match
-`docker-compose.upstream.yml`. See
+`docker-compose.upstream.yml` expose the same loopback gateway mappings:
+`127.0.0.1:8642:8642` (API server, which also serves `/health`) and
+`127.0.0.1:8644:8644` (mapped, but the webhook is inactive until enabled).
+All-interface publication is explicit opt-in only. If the files diverge, sync
+`docker-compose.yml` to match `docker-compose.upstream.yml`. See
 [api-gateway-ports.instructions.md](api-gateway-ports.instructions.md)
 for the full port map.

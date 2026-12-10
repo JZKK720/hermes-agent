@@ -1,6 +1,6 @@
 ---
 name: docker-compose-smoke-test
-description: "Bring up Hermes locally with Docker Compose, seed data/.env from docker/hermes-env.example, inspect logs, and smoke test the fork's deployment wrapper around the published upstream image. Use when asked to install without local builds, validate docker compose, debug container startup, or check local stack health."
+description: "Bring up Hermes locally with Docker Compose, seed data/.env from docker/hermes-env.example, inspect logs, and smoke test the fork's deployment wrapper around its digest-pinned GHCR image. Use when asked to install without local builds, validate docker compose, debug container startup, or check local stack health."
 argument-hint: "[service or issue to verify]"
 user-invocable: true
 ---
@@ -20,11 +20,11 @@ Use this skill for local stack validation after install changes, deployment-wrap
 
 ## When to Use
 
-- Install or refresh Hermes from `nousresearch/hermes-agent:latest` without rebuilding locally.
+- Install or refresh Hermes from the fork's pinned GHCR image without rebuilding locally.
 - Confirm that `hermes-web`, `hermes-gateway`, and `postgres` start correctly.
 - Debug a failed local bring-up.
 - Verify that the stack is usable before pushing a fork update.
-- Keep the existing local env file, config mounts, and host ports while refreshing the published upstream image through the fork wrapper.
+- Keep the existing local env file, config mounts, and loopback host ports while refreshing the pinned fork image through the deployment wrapper.
 
 ## Procedure
 
@@ -33,7 +33,7 @@ Use this skill for local stack validation after install changes, deployment-wrap
 - On Windows, prefer WSL2-oriented workflows because the main README does not treat native Windows as the supported runtime path.
 - Confirm Docker Engine and Docker Compose are available before changing files or starting containers.
 - Treat `data/.env` and generated `data/config.yaml` as local runtime state, not committed source.
-- Preserve the host-port contract from the compose files: `9119`, `8642`, `8644`, and `5433` should stay unchanged unless the user explicitly asks for different ports.
+- Preserve the host-port contract from the compose files. The default gateway mappings are `127.0.0.1:8642:8642` and `127.0.0.1:8644:8644`; `8644` is published but inactive until the webhook platform is enabled. All-interface host publication is an explicit opt-in.
 
 ### 2. Seed the local env file if needed
 
@@ -54,15 +54,22 @@ Default to the documented fork deployment wrapper:
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-Use this path for install validation, upstream-sync review, or runtime checks against the published container image while keeping the fork's wrapper behavior intact. It keeps the same `./data` mount, `data/.env`, generated `data/config.yaml`, host ports, and fork-local `docker/hermes-config.yaml` surface while pulling `nousresearch/hermes-agent:latest`.
+This path keeps the same `./data` mount, `data/.env`, generated
+`data/config.yaml`, loopback-only host ports, and fork-local
+`docker/hermes-config.yaml` surface. With `HERMES_FORK_IMAGE` unset, every
+Hermes service resolves to
+`ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`.
 
-If the user explicitly wants to compare against older automation that still passes `-f docker-compose.upstream.yml`, use [docker-compose.upstream.yml](../../../docker-compose.upstream.yml):
+The upstream Docker Hub `latest` image is an explicit override-only path. Use
+it only when the user asks to test it:
 
 ```bash
-docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
+HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest \
+  docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-Use this path for install validation, upstream-sync review, or runtime checks against the published container image. It keeps the same `./data` mount, `data/.env`, generated `data/config.yaml`, and host ports while recreating the services from `nousresearch/hermes-agent:latest` or a pinned `HERMES_UPSTREAM_IMAGE`.
+Do not set `HERMES_FORK_IMAGE` for routine installs or describe
+`nousresearch/hermes-agent:latest` as the default.
 
 Use the local-build stack only when fork code, the Dockerfile, or other in-repo image contents are under test:
 
@@ -76,8 +83,9 @@ Use the command that matches the chosen compose path.
 
 This should start:
 
-- `hermes-web` on `:9119`
-- `hermes-gateway` running the gateway with the `weixin` (WeChat personal) platform enabled — no host port, outbound long-poll only
+- `hermes-web` on `127.0.0.1:9119`
+- `hermes-gateway` with the API on `127.0.0.1:8642`, plus `127.0.0.1:8644` mapped for a webhook platform that remains inactive until enabled
+- the `weixin` (WeChat personal) platform uses outbound long-poll only and has no separate listener
 - `postgres` on host port `5433`
 
 ### 5. Check status and logs
@@ -110,7 +118,7 @@ Focus on:
 Validate these expectations:
 
 - `http://127.0.0.1:9119/api/status` returns a healthy status for the web UI.
-- `hermes-gateway` logs show a successful iLink `getupdates` long-poll connection (no host port to probe directly).
+- `hermes-gateway` logs show a successful iLink `getupdates` long-poll connection (the WeChat adapter has no separate HTTP port to probe).
 - `postgres` reports healthy in `docker compose ps`.
 - `docker exec -it hermes-web hermes` is the documented interactive smoke test when an interactive shell is appropriate.
 
@@ -226,8 +234,7 @@ Do not use the destructive reset unless the user clearly wants volumes and persi
 
 - Prefer repo-documented commands from [INSTALL.md](../../../INSTALL.md) over improvised alternatives.
 - Do not overwrite an existing `data/.env` without checking whether it contains local secrets.
-- Default to [docker-compose.yml](../../../docker-compose.yml) for routine no-build install or runtime validation of this fork's wrapper path.
-- Use [docker-compose.upstream.yml](../../../docker-compose.upstream.yml) only when the user explicitly wants to compare behavior with older automation that still invokes that compatibility file.
+- Default to [docker-compose.upstream.yml](../../../docker-compose.upstream.yml) for routine pulled-image install or runtime validation of this fork's wrapper path.
 - Keep the same local env mounts and ports when moving between wrapper validation and raw-upstream comparison; do not introduce alternate host ports unless the user explicitly asks for them.
 - If the stack fails because Ollama or another external dependency is unavailable, report that as an environment blocker rather than guessing at code changes.
 - When the stack comes up on a fork, remember that upstream Docker publish CI does not validate the fork automatically.

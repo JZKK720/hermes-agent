@@ -1,22 +1,30 @@
 ---
 name: fork-sync-review
-description: "Review fork divergence, sync origin/main with upstream/main, keep this fork aligned as a deployment wrapper around the published upstream nousresearch/hermes-agent image, preserve data/.env and Postgres state, and produce a smoke-test plan for deployment updates."
+description: "Review fork divergence, sync origin/main with upstream/main, keep this fork aligned as a deployment wrapper around its digest-pinned GHCR image, preserve data/.env and Postgres state, and produce a smoke-test plan for deployment updates."
 argument-hint: "Describe the fork sync, merge, or image migration question"
 user-invocable: true
 ---
 
 # Fork Sync Review
 
-Use this skill when the task is to inspect how far this fork has drifted from upstream, decide whether deployment changes should stay fork-local, or keep the fork aligned as a deployment wrapper around the published upstream image without losing runtime state.
+Use this skill when the task is to inspect how far this fork has drifted from
+upstream, decide whether deployment changes should stay fork-local, or keep
+the fork aligned as a deployment wrapper around its published GHCR image
+without losing runtime state.
 
 ## Procedure
 
 1. Inspect remotes and divergence with `git remote -v`, `git fetch upstream --prune`, `git fetch origin --prune`, and `git rev-list --left-right --count origin/main...upstream/main`.
-2. Review fork-only deployment files before changing the running stack: [docker-compose.yml](../../../docker-compose.yml), [INSTALL.md](../../../INSTALL.md), [docker/deploy.sh](../../../docker/deploy.sh), and [docker/hermes-config.yaml](../../../docker/hermes-config.yaml). Read [docker/entrypoint.sh](../../../docker/entrypoint.sh) when startup behavior or entrypoint drift is part of the question.
-3. Check the currently running containers and images with `docker compose ps` and compare them to the documented upstream image flow in [website/docs/user-guide/docker.md](../../../website/docs/user-guide/docker.md) and [docker publish workflow](../../../.github/workflows/docker-publish.yml).
+2. Review fork-only deployment files before changing the running stack: [docker-compose.yml](../../../docker-compose.yml), [docker-compose.upstream.yml](../../../docker-compose.upstream.yml), [docker-compose.windows.yml](../../../docker-compose.windows.yml), [INSTALL.md](../../../INSTALL.md), [docker/deploy.sh](../../../docker/deploy.sh), and [docker/hermes-config.yaml](../../../docker/hermes-config.yaml). Read [docker/entrypoint.sh](../../../docker/entrypoint.sh) when startup behavior or entrypoint drift is part of the question.
+3. Check the currently running containers and images with `docker compose ps` and compare them to the fork pin in [docker-compose.upstream.yml](../../../docker-compose.upstream.yml) and the [fork GHCR publish workflow](../../../.github/workflows/fork-ghcr-publish.yml).
 4. Preserve local state. Never delete `data/.env`, `data/config.yaml`, `data/memories/`, `data/sessions/`, or the PostgreSQL volume unless the user explicitly asks.
-5. Prefer `nousresearch/hermes-agent:latest` for upstream image pulls unless a different official tag has been explicitly verified. Do not assume a GHCR package exists without checking.
-6. After any deployment edit, validate with `docker compose config`, then use `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans` for upstream-image stacks, followed by health checks on the dashboard and API endpoints.
+5. Keep `HERMES_FORK_IMAGE` unset for the routine default. The Compose default
+   is
+   `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`.
+   `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` is an
+   explicit override-only path for an intentional Docker Hub comparison, not
+   the default.
+6. After any deployment edit, validate with `docker compose config`, then use `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans` for pinned fork-image stacks, followed by health checks on the dashboard and API endpoints.
 
 ## Output Expectations
 

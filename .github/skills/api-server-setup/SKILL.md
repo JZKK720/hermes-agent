@@ -30,7 +30,10 @@ server endpoint so external frontends can connect to hermes-agent.
 
 - Hermes stack running via `docker compose -f docker-compose.upstream.yml up -d`
 - `data/.env` file exists (seeded from `docker/hermes-env.example`)
-- Port `8642` is bound in the compose file (both `docker-compose.yml` and `docker-compose.upstream.yml` should expose `8642:8642`)
+- `docker-compose.yml` and `docker-compose.upstream.yml` bind the gateway's
+  API and webhook ports as `127.0.0.1:8642:8642` and
+  `127.0.0.1:8644:8644`. The `8644` mapping is present even though the
+  webhook platform may remain inactive until enabled.
 
 ## Setup Procedure
 
@@ -68,9 +71,10 @@ Optional additional settings (all have sensible defaults):
 ```
 
 > **Docker note**: The compose files set `API_SERVER_HOST=0.0.0.0` inside the
-> container so Docker port forwarding works. The host-side binding is
-> `8642:8642` (all interfaces). If you want loopback-only on the host, change
-> the compose port mapping to `127.0.0.1:8642:8642`.
+> container so Docker port forwarding works. The default host-side bindings
+> are `127.0.0.1:8642:8642` and `127.0.0.1:8644:8644`. Port `8644` remains
+> inactive until `platforms.webhook.enabled` is turned on. Publishing either
+> port on all host interfaces is an explicit opt-in, not the default.
 
 ### Step 3 — Restart the gateway container
 
@@ -97,7 +101,7 @@ logs (Step 5). If you get 401, the key is wrong or missing.
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Connection refused on :8642 | API server not enabled or port not bound | Verify `API_SERVER_KEY` is set in `data/.env`; verify `8642:8642` in compose ports |
+| Connection refused on :8642 | API server not enabled or port not bound | Verify `API_SERVER_KEY` is set in `data/.env`; verify `127.0.0.1:8642:8642` in compose ports |
 | 401 Unauthorized | Missing or wrong `Authorization: Bearer` header | Ensure frontend sends `Authorization: Bearer <your-key>` |
 | 403 Forbidden | CORS origin not allowed | Set `API_SERVER_CORS_ORIGINS` to include the frontend's origin |
 | `API_SERVER_KEY is required` in logs | Key not set | Add `API_SERVER_KEY=...` to `data/.env` and recreate the container |
@@ -147,8 +151,9 @@ API Key:  <your-API_SERVER_KEY>
 
 If the frontend is on a different machine:
 
-1. Change the compose port binding to expose on all interfaces (default) or
-   a specific LAN IP: `"8642:8642"` (all) or `"192.168.1.100:8642:8642"` (specific)
+1. Explicitly opt in to host publication by changing the default
+   `"127.0.0.1:8642:8642"` mapping to `"8642:8642"` (all interfaces) or to a
+   specific LAN IP such as `"192.168.1.100:8642:8642"`.
 2. Ensure `API_SERVER_HOST=0.0.0.0` in compose (already set by default)
 3. Set `API_SERVER_CORS_ORIGINS` to include the frontend's origin URL
 4. **Use a strong key** — the endpoint is now network-accessible

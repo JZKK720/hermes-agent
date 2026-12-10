@@ -27,7 +27,10 @@ To use a different model, follow the [Change the model](#change-the-model) secti
 curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy.sh | bash
 ```
 
-The script clones the repo, seeds `data/.env`, and recreates all services from the fork's GHCR-published `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a` image pin with the upstream-image compose file.
+The script clones the repo, seeds `data/.env`, and recreates all services from
+the fork's GHCR-published
+`ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`
+image pin with `docker-compose.upstream.yml`.
 
 Routine updates on an existing machine stay pinned to the fork's GHCR image:
 
@@ -78,9 +81,16 @@ Voice provider choice, default voice selection, and optional voice backends are 
 
 | Service        | URL                   | Description                                                                                                                         |
 | -------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Hermes Web UI  | http://localhost:9119 | Chat interface                                                                                                                      |
-| WeChat gateway | outbound only         | `hermes-gateway` runs the gateway with `weixin` (WeChat personal) enabled. No host port — uses outbound long-poll to Tencent iLink. |
-| PostgreSQL     | localhost:5433        | Internal database (host port 5433)                                                                                                  |
+| Hermes Web UI  | http://127.0.0.1:9119 | Chat interface                                                                                                                      |
+| Hermes API     | http://127.0.0.1:8642 | OpenAI-compatible `/v1` API and gateway `/health`; enable with `API_SERVER_KEY`                                                     |
+| Webhook listener | 127.0.0.1:8644      | Host mapping is present, but the webhook platform is inactive until enabled                                                        |
+| WeChat gateway | outbound only         | `hermes-gateway` runs the `weixin` (WeChat personal) adapter with outbound long-poll to Tencent iLink; WeChat has no separate HTTP port. |
+| PostgreSQL     | 127.0.0.1:5433        | Internal database (host port 5433)                                                                                                  |
+
+The default gateway host mappings are `127.0.0.1:8642:8642` and
+`127.0.0.1:8644:8644`. The first serves the API when enabled; the second is
+mapped in advance but the webhook platform remains inactive until enabled.
+Publishing either gateway port on all host interfaces is explicit opt-in only.
 
 ### Connect WeChat (one-shot)
 
@@ -127,7 +137,10 @@ docker compose ps
 curl -fsS http://127.0.0.1:9119/api/status
 ```
 
-The web UI healthcheck on `:9119` is the primary smoke signal. The WeChat gateway has no public HTTP port — verify with `docker compose logs hermes-gateway` and look for a successful iLink `getupdates` long-poll connection.
+The web UI healthcheck on `:9119` is the primary smoke signal. The WeChat
+adapter itself has no separate public HTTP port — verify it with
+`docker compose logs hermes-gateway` and look for a successful iLink
+`getupdates` long-poll connection.
 
 ---
 
@@ -193,15 +206,20 @@ git pull origin main
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-This is the normal update path for this fork. Keep regular refreshes pinned to the published upstream Docker Hub image through the fork wrapper; do not treat `upstream/main` merges as part of the routine local update flow for this machine.
+This is the normal update path for this fork. Regular refreshes stay pinned to
+the published fork GHCR image through the wrapper; do not treat
+`upstream/main` merges as part of the routine local update flow for this
+machine.
 
-### Refresh containers from the published upstream image
+### Refresh containers from the pinned fork image
 
 ```bash
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-## This updates the Hermes containers from the published Docker Hub image while keeping your local `data/.env`, `data/config.yaml`, sessions, and other persisted runtime data.
+This updates the Hermes containers from the immutable fork GHCR image while
+keeping your local `data/.env`, `data/config.yaml`, sessions, and other
+persisted runtime data.
 
 ## Troubleshooting
 
@@ -225,7 +243,8 @@ Check `data/config.yaml` has `provider: "custom"` (not `"ollama"`).
 
 ### `hermes-web` and `hermes-gateway` drift to different image digests
 
-Recreate both services together so the dashboard and gateway stay on the same upstream image generation:
+Recreate both services together so the dashboard and gateway stay on the same
+pinned fork image:
 
 ```bash
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
@@ -243,7 +262,11 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 
 ### `8644` does not respond
 
-Webhook platform is no longer pre-published in this stack. To enable inbound webhooks, bind `:8644` in `docker-compose.yml` on the `hermes-gateway` service and set `platforms.webhook.enabled: true` in `data/config.yaml`.
+The stack already maps `127.0.0.1:8644:8644`, but the webhook platform is
+inactive by default, so a mapped port does not by itself provide a listener.
+Set `platforms.webhook.enabled: true` in `data/config.yaml`, then recreate the
+gateway. Publishing `8644` on all host interfaces is a separate, explicit
+opt-in; keep the loopback mapping unless remote webhook delivery is required.
 
 ### Reset everything (start fresh)
 
@@ -259,10 +282,11 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 
 | Port (host) | Port (container) | Service                                                                                       |
 | ----------- | ---------------- | --------------------------------------------------------------------------------------------- |
-| 9119        | 9119             | Hermes Web UI (dashboard)                                                                     |
-| 8642        | 8642             | API server (OpenAI-compatible `/v1` endpoint) + gateway `/health` — enable via `API_SERVER_KEY` in `data/.env` |
-| 8644        | 8644             | Webhook inbound — disabled by default; enable in `data/config.yaml` under `platforms.webhook` |
-| 5433        | 5432             | PostgreSQL                                                                                    |
+| 127.0.0.1:9119 | 9119             | Hermes Web UI (dashboard)                                                                     |
+| 127.0.0.1:8642 | 8642             | API server (OpenAI-compatible `/v1` endpoint) + gateway `/health` — enable via `API_SERVER_KEY` in `data/.env` |
+| 127.0.0.1:8644 | 8644             | Webhook mapping is present but inactive until enabled in `data/config.yaml` under `platforms.webhook` |
+| 127.0.0.1:5433 | 5432             | PostgreSQL                                                                                    |
 
 > **WeChat (weixin) gateway**: uses outbound long-poll to Tencent iLink — no inbound host port needed.
 > **API server**: disabled by default. Set `API_SERVER_KEY` in `data/.env` to enable the OpenAI-compatible endpoint at `http://localhost:8642/v1`. See `.github/instructions/api-gateway-ports.instructions.md` for full configuration details.
+> **Host publication**: `127.0.0.1:8642:8642` and `127.0.0.1:8644:8644` are the defaults. Do not change them to all-interface publication unless remote access is an explicit requirement with matching authentication and network controls.

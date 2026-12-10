@@ -26,12 +26,12 @@ docs, compose files, and code.
 
 ## Port map
 
-| Port | Listener | Default bind | Env var override | config.yaml path |
-|------|----------|-------------|------------------|------------------|
-| **8642** | API server (OpenAI-compatible `/v1/chat/completions`, `/v1/models`, `/health`) — **this is also the gateway health endpoint** | `127.0.0.1` | `API_SERVER_PORT`, `API_SERVER_HOST` | `platforms.api_server.extra.port` / `.host` |
-| **8644** | Webhook inbound platform | `0.0.0.0` | `WEBHOOK_PORT` (via `platforms.webhook.extra.port`) | `platforms.webhook.extra.port` / `.host` |
-| **9119** | Web dashboard (`/api/status`, UI) | `0.0.0.0` (in container), `127.0.0.1` (host) | `HERMES_DASHBOARD_PORT` | — |
-| **5433→5432** | PostgreSQL | — | `POSTGRES_PASSWORD` | — |
+| Port | Listener | Default host mapping | Env var override | config.yaml path |
+|------|----------|----------------------|------------------|------------------|
+| **8642** | API server (OpenAI-compatible `/v1/chat/completions`, `/v1/models`, `/health`) — **this is also the gateway health endpoint** | `127.0.0.1:8642:8642` | `API_SERVER_PORT`, `API_SERVER_HOST` | `platforms.api_server.extra.port` / `.host` |
+| **8644** | Webhook inbound platform | `127.0.0.1:8644:8644`; mapped but inactive until enabled | `WEBHOOK_PORT` (via `platforms.webhook.extra.port`) | `platforms.webhook.extra.port` / `.host` |
+| **9119** | Web dashboard (`/api/status`, UI) | `127.0.0.1:9119:9119` | `HERMES_DASHBOARD_PORT` | — |
+| **5433→5432** | PostgreSQL | `127.0.0.1:5433:5432` | `POSTGRES_PASSWORD` | — |
 
 ## API server (:8642) — the OpenAI-compatible endpoint
 
@@ -72,9 +72,11 @@ platforms:
 
 ### Security rules
 
-- **Loopback default**: `API_SERVER_HOST` defaults to `127.0.0.1`. Binding
-  `0.0.0.0` exposes the API to the LAN — always pair with a strong
-  `API_SERVER_KEY`.
+- **Loopback host default**: the container must listen on `0.0.0.0` for
+  Compose forwarding, but the host mapping remains
+  `127.0.0.1:8642:8642`. For a non-container native run,
+  `API_SERVER_HOST` still defaults to `127.0.0.1`. Any all-interface host
+  publication is explicit opt-in and must use a strong `API_SERVER_KEY`.
 - **Key required even on loopback**: the server refuses to start without
   `API_SERVER_KEY` regardless of bind address.
 - **Never commit `API_SERVER_KEY` to the repo**. Set it in `data/.env`
@@ -83,9 +85,11 @@ platforms:
 
 ### Docker compose binding
 
-`docker-compose.upstream.yml` exposes `8642:8642` and sets
-`API_SERVER_HOST=0.0.0.0` (needed for cross-container access). The
-`docker-compose.yml` file should match — if it doesn't, that's a bug.
+`docker-compose.upstream.yml` uses `127.0.0.1:8642:8642` and
+`127.0.0.1:8644:8644` for host publication while setting
+`API_SERVER_HOST=0.0.0.0` inside the container (needed for cross-container
+access). The `docker-compose.yml` file should match — if it doesn't, that's a
+bug. Publication on all host interfaces is explicit opt-in only.
 
 To connect an external frontend:
 ```
@@ -128,15 +132,19 @@ platforms:
       host: "0.0.0.0"
 ```
 
-Bind `:8644` in the compose file's `hermes-gateway` service before enabling.
+The compose mapping already exists as `127.0.0.1:8644:8644`; the listener is
+inactive until the platform is enabled. If remote webhook delivery requires
+publication beyond loopback, change the host-side binding only as an explicit
+security decision and protect the endpoint accordingly.
 
 ## Compose port consistency checklist
 
 When editing any compose file, verify these ports are consistent:
 
 1. `hermes-web`: `127.0.0.1:9119:9119` — dashboard, loopback-only on host
-2. `hermes-gateway`: `8642:8642` (API server + `/health`), `8644:8644` (webhook, if enabled)
-3. `postgres`: `5433:5432` — DB on host port 5433
+2. `hermes-gateway`: `127.0.0.1:8642:8642` (API server + `/health`),
+   `127.0.0.1:8644:8644` (mapped, but webhook inactive until enabled)
+3. `postgres`: `127.0.0.1:5433:5432` — DB on host port 5433
 
 If `docker-compose.yml` and `docker-compose.upstream.yml` diverge on
 gateway ports, treat the `upstream.yml` as the canonical reference and
@@ -149,7 +157,7 @@ all exposed host ports. When adding/changing a port, update the table:
 
 | Port (host) | Port (container) | Service |
 |---|---|---|
-| 9119 | 9119 | Hermes Web UI |
-| 8642 | 8642 | API server (OpenAI-compatible) + gateway `/health` — enable via `API_SERVER_KEY` |
-| 8644 | 8644 | Webhook inbound (disabled by default) |
-| 5433 | 5432 | PostgreSQL |
+| 127.0.0.1:9119 | 9119 | Hermes Web UI |
+| 127.0.0.1:8642 | 8642 | API server (OpenAI-compatible) + gateway `/health` — enable via `API_SERVER_KEY` |
+| 127.0.0.1:8644 | 8644 | Webhook inbound mapping (inactive until enabled) |
+| 127.0.0.1:5433 | 5432 | PostgreSQL |

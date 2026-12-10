@@ -78,15 +78,21 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 ```
 
 This preserves `data/.env`, `data/config.yaml`, sessions, memories, and the
-PostgreSQL volume while refreshing the published upstream image.
+PostgreSQL volume while refreshing the immutable fork GHCR image.
 
 ## Services after deploy
 
 | Service | URL / Port | Notes |
 |---------|-----------|-------|
-| Hermes Web UI | `http://localhost:9119` | Dashboard + chat |
-| WeChat gateway | outbound only | Long-poll to Tencent iLink, no host port |
-| PostgreSQL | `localhost:5433` | Internal database |
+| Hermes Web UI | `http://127.0.0.1:9119` | Dashboard + chat |
+| Hermes API server | `http://127.0.0.1:8642` | OpenAI-compatible `/v1` endpoint and gateway `/health`; enable with `API_SERVER_KEY` |
+| Webhook listener | `127.0.0.1:8644` | Mapping is present, but the webhook platform is inactive until enabled |
+| WeChat gateway | outbound only | Long-poll to Tencent iLink; no separate WeChat HTTP port |
+| PostgreSQL | `127.0.0.1:5433` | Internal database |
+
+The default host mappings for the gateway are
+`127.0.0.1:8642:8642` and `127.0.0.1:8644:8644`. Publishing either port on
+all host interfaces is an explicit, security-sensitive opt-in.
 
 ## Smoke test
 
