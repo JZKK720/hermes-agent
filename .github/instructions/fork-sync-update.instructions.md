@@ -39,10 +39,14 @@ git pull origin main
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-This pulls the latest `ghcr.io/jzkk720/hermes-agent:latest` (auto-built
-from the fork's `main` branch by the `fork-ghcr-publish.yml` workflow)
-and recreates all containers while preserving `data/.env`,
-`data/config.yaml`, sessions, memories, and the PostgreSQL volume.
+This resolves the immutable
+`ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`
+pin from the checked-out Compose file and recreates all containers while
+preserving `data/.env`, `data/config.yaml`, sessions, memories, and the
+PostgreSQL volume. The workflow publishes newer images from `main`, but a new
+publication does not advance the deployment pin. An `HERMES_FORK_IMAGE`
+mutable `latest` override is explicit image-testing behavior, not the routine
+sync target.
 
 ## Step 3 — Pin weixin base_url in data/config.yaml
 

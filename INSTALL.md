@@ -27,7 +27,7 @@ To use a different model, follow the [Change the model](#change-the-model) secti
 curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy.sh | bash
 ```
 
-The script clones the repo, seeds `data/.env`, and recreates all services from the fork's GHCR-published `ghcr.io/jzkk720/hermes-agent:latest` image with the upstream-image compose file.
+The script clones the repo, seeds `data/.env`, and recreates all services from the fork's GHCR-published `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a` image pin with the upstream-image compose file.
 
 Routine updates on an existing machine stay pinned to the fork's GHCR image:
 
@@ -36,7 +36,7 @@ git pull origin main
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-To fall back to the upstream Docker Hub image, set `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` before running compose.
+**Explicit mutable override only:** to intentionally test the moving upstream Docker Hub tag, set `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` before running compose. Leave the variable unset for the immutable fork default.
 
 ---
 
@@ -64,7 +64,7 @@ Edit `data/.env` if needed (see [Configuration](#configuration) below). For a pl
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-This keeps the local `data/.env`, `data/config.yaml`, sessions, memories, and PostgreSQL data while pulling the fork's GHCR-published image. Use this pulled-image compose path for routine refreshes on this fork; do not switch the machine to a fork-owned build lane for normal updates.
+This keeps the local `data/.env`, `data/config.yaml`, sessions, memories, and PostgreSQL data while pulling the fork's GHCR-published immutable image pin. Use this pulled-image compose path for routine refreshes on this fork; do not switch the machine to a fork-owned build lane for normal updates.
 
 ### Voice runtime note
 
@@ -231,13 +231,13 @@ Recreate both services together so the dashboard and gateway stay on the same up
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
-### Pull fails resolving `ghcr.io/jzkk720/hermes-agent:latest`
+### Pull fails resolving the pinned fork image
 
-That reference is the fork's GHCR image source. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
+The default reference is `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
 
 ```bash
 docker login ghcr.io
-docker pull ghcr.io/jzkk720/hermes-agent:latest
+docker pull ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 

@@ -10,9 +10,12 @@ applyTo:
 # Quick Deploy from Fork
 
 This fork's canonical deployment path is the fork's published GHCR image
-(`ghcr.io/jzkk720/hermes-agent:latest`) — built from the fork's source
+(`ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`) — built from the fork's source
 (upstream + Weixin QR onboarding + dashboard auth) via the
 `fork-ghcr-publish.yml` GitHub Actions workflow.
+The pin is the default after checkout; `HERMES_FORK_IMAGE` is for explicit
+override testing only, and a mutable `latest` tag must never be described as
+the routine deployment target.
 Do **not** use `docker compose up -d --build` for routine installs — that builds
 from local source and is only for testing fork code changes.
 
