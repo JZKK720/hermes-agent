@@ -14,7 +14,7 @@
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 
 x-hermes-common: &hermes-common
-  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:latest}
+  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a}
   pull_policy: always
   restart: unless-stopped
   volumes:
@@ -137,8 +137,10 @@ services:
       - ${CUBECLOUD_WORKSPACE_DIR:-${USERPROFILE}/cubecloud-workspace}:/workspace
       - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro
     ports:
-      - "8642:8642"
-      - "8644:8644"
+      # Keep the authenticated API on the host's loopback interface. In-stack
+      # consumers still use hermes-gateway:8642 over the Docker network.
+      - "127.0.0.1:8642:8642"
+      - "127.0.0.1:8644:8644"
     depends_on:
       postgres:
         condition: service_healthy
