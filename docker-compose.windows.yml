@@ -9,10 +9,8 @@
 # Usage:
 #   $DataDir = Join-Path $env:USERPROFILE '.hermes'
 #   powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1 -DataDir $DataDir
-#   docker compose -f docker-compose.windows.yml run --rm --no-deps --no-TTY `
-#     --entrypoint= --volume "${PWD}\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro" `
-#     gateway python3 /opt/migrate-deployment-security.py --data-dir /opt/data
 #   docker compose -f docker-compose.windows.yml up -d
+#     # Compose runs security-migrate before gateway/dashboard and fails closed on error.
 # Supported voice architecture for this lane:
 # - Hermes runtime comes from the published GHCR image in this compose file.
 # - Active voice provider and default voice come from %USERPROFILE%\.hermes\config.yaml.
@@ -20,6 +18,20 @@
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 #
 services:
+  security-migrate:
+    image: ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a
+    pull_policy: always
+    restart: "no"
+    entrypoint: []
+    command:
+      - python3
+      - /opt/migrate-deployment-security.py
+      - --data-dir
+      - /opt/data
+    volumes:
+      - ${USERPROFILE}/.hermes:/opt/data
+      - ./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro
+
   gateway:
     # Fork GHCR image — includes Weixin QR onboarding + dashboard auth fixes.
     # Override with HERMES_FORK_IMAGE to use a different image (e.g. upstream Docker Hub).
@@ -43,13 +55,19 @@ services:
     # Pass the subcommand directly so the s6 boot reconciler reads this container's role from
     # argv exactly as the image expects (a shell wrapper hides it — see docker-compose.upstream.yml).
     command: ["gateway", "run"]
+    depends_on:
+      security-migrate:
+        condition: service_completed_successfully
 
   dashboard:
     image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a}
     container_name: hermes-dashboard
     restart: unless-stopped
     depends_on:
-      - gateway
+      security-migrate:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_started
     volumes:
       - ${USERPROFILE}/.hermes:/opt/data
       - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro

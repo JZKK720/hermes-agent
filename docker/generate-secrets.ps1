@@ -61,16 +61,18 @@ function Assert-NotReparsePoint {
 function Get-EnvDeclaration {
     param([string]$Line)
 
-    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
+    if ($Line -match '^\s*(?:export\s+)?(?:([A-Za-z_][A-Za-z0-9_]*)|''([^'']+)'')\s*=(.*)$') {
+        $name = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         return [pscustomobject]@{
-            Name = $Matches[1].TrimEnd()
-            Value = $Matches[2]
+            Name = $name.TrimEnd()
+            Value = $Matches[3]
             Line = $Line
         }
     }
-    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+#.*)?\s*$') {
+    if ($Line -match '^\s*(?:export\s+)?(?:([A-Za-z_][A-Za-z0-9_]*)|''([^'']+)'')(?:\s+#.*)?\s*$') {
+        $name = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         return [pscustomobject]@{
-            Name = $Matches[1]
+            Name = $name
             Value = $null
             Line = $Line
         }
@@ -125,7 +127,37 @@ function Test-CredentialIsUsable {
         '^[0-9a-f]{64}$'
     }
     return [regex]::IsMatch($value, $pattern) -and
-        $KnownPublicCredentialValues -notcontains $value
+        $KnownPublicCredentialValues -cnotcontains $value
+}
+
+function Test-EnvHasMultilineStatement {
+    param([string[]]$Lines)
+
+    foreach ($line in $Lines) {
+        $declaration = Get-EnvDeclaration -Line $line
+        if ($null -eq $declaration -or $null -eq $declaration.Value) {
+            continue
+        }
+        $value = $declaration.Value -replace '^[ \t]*', ''
+        if ($value.Length -eq 0 -or
+            $value[0] -ne '"' -and $value[0] -ne "'") {
+            continue
+        }
+        $quote = $value[0]
+        $closed = $false
+        for ($index = 1; $index -lt $value.Length; $index++) {
+            if ($value[$index] -eq '\') {
+                $index++
+            } elseif ($value[$index] -eq $quote) {
+                $closed = $true
+                break
+            }
+        }
+        if (-not $closed) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function New-RandomHex {
@@ -175,6 +207,9 @@ if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
 }
 
 $lines = [System.IO.File]::ReadAllLines($EnvFile)
+if (Test-EnvHasMultilineStatement -Lines $lines) {
+    throw "[secrets] ERROR: ambiguous multiline dotenv statement; edit $EnvFile before generating credentials"
+}
 $values = @{}
 $needsUpdate = $false
 foreach ($key in $RequiredKeys) {
@@ -202,7 +237,7 @@ $ownedKeys = @($RequiredKeys) + @($PolicyValues.Keys)
 $retained = [System.Collections.Generic.List[string]]::new()
 foreach ($line in $lines) {
     $declaration = Get-EnvDeclaration -Line $line
-    if (-not $declaration -or $ownedKeys -notcontains $declaration.Name) {
+    if (-not $declaration -or $ownedKeys -cnotcontains $declaration.Name) {
         [void]$retained.Add($line)
     }
 }

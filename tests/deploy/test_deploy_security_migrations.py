@@ -14,6 +14,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+PINNED_IMAGE = (
+    "ghcr.io/jzkk720/hermes-agent:sha-251d267"
+    "@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a"
+)
 CANONICAL_CREDENTIALS = {
     "API_SERVER_KEY": "a" * 64,
     "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "hermes-" + "1" * 16,
@@ -104,8 +108,12 @@ def generator_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "hermes-agent"
     docker_dir = repo / "docker"
     docker_dir.mkdir(parents=True)
-    shutil.copy2(ROOT / "docker" / "generate-secrets.sh", docker_dir / "generate-secrets.sh")
-    shutil.copy2(ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example")
+    shutil.copy2(
+        ROOT / "docker" / "generate-secrets.sh", docker_dir / "generate-secrets.sh"
+    )
+    shutil.copy2(
+        ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example"
+    )
     return repo
 
 
@@ -180,7 +188,9 @@ def test_shell_generator_rotate_changes_only_four_credentials(
     values = _env_values(env_file)
     for key, value in OWNED_POLICY.items():
         assert values[key] == value
-    assert all(values[key] and values[key] != old_values[key] for key in REQUIRED_CREDENTIALS)
+    assert all(
+        values[key] and values[key] != old_values[key] for key in REQUIRED_CREDENTIALS
+    )
     output = result.stdout + result.stderr
     assert not any(value in output for value in values.values() if value)
 
@@ -197,7 +207,9 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
     docker_dir = repo / "docker"
     docker_dir.mkdir(parents=True)
     shutil.copy2(generator, docker_dir / generator.name)
-    shutil.copy2(ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example")
+    shutil.copy2(
+        ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example"
+    )
     data_dir = repo / "data"
     data_dir.mkdir()
     env_file = data_dir / ".env"
@@ -223,7 +235,10 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
     migrated_values = _env_values(env_file)
     for key, value in OWNED_POLICY.items():
         assert migrated_values[key] == value
-    assert env_file.read_text(encoding="utf-8").count("UNRELATED_SETTING=keep-exactly") == 1
+    assert (
+        env_file.read_text(encoding="utf-8").count("UNRELATED_SETTING=keep-exactly")
+        == 1
+    )
 
     migrated_bytes = env_file.read_bytes()
     second = subprocess.run(
@@ -250,8 +265,113 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
     assert all(
         rotated_values[key] != migrated_values[key] for key in REQUIRED_CREDENTIALS
     )
-    output = first.stdout + first.stderr + second.stdout + second.stderr + rotated.stdout + rotated.stderr
+    output = (
+        first.stdout
+        + first.stderr
+        + second.stdout
+        + second.stderr
+        + rotated.stdout
+        + rotated.stderr
+    )
     assert not any(rotated_values[key] in output for key in REQUIRED_CREDENTIALS)
+
+
+@pytest.mark.platforms("windows")
+def test_powershell_generator_refuses_multiline_before_rewrite(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "docker" / "generate-secrets.ps1", docker_dir)
+    shutil.copy2(ROOT / "docker" / "hermes-env.example", docker_dir)
+    data_dir = repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    _write_credential_env(env_file)
+    env_file.write_text(
+        'TLS_KEY="first line\nAPI_SERVER_KEY=look-alike\nlast line"\n'
+        + env_file.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=1",
+            "WEIXIN_ALLOW_ALL_USERS=0",
+        ),
+        encoding="utf-8",
+    )
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8").replace(
+            "GATEWAY_ALLOW_ALL_USERS=true",
+            "GATEWAY_ALLOW_ALL_USERS=1",
+        ),
+        encoding="utf-8",
+    )
+    before = env_file.read_bytes()
+
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "docker/generate-secrets.ps1",
+        ],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "multiline" in result.stderr.lower()
+    assert env_file.read_bytes() == before
+
+
+@pytest.mark.platforms("windows")
+def test_powershell_generator_preserves_lowercase_owned_key_lookalikes(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "docker" / "generate-secrets.ps1", docker_dir)
+    shutil.copy2(ROOT / "docker" / "hermes-env.example", docker_dir)
+    data_dir = repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    _write_credential_env(env_file)
+    env_file.write_text(
+        "api_server_key=lowercase-unrelated\n"
+        "weixin_allow_all_users=lowercase-unrelated\n"
+        + env_file.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "docker/generate-secrets.ps1",
+        ],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        "api_server_key=lowercase-unrelated"
+        in env_file.read_text(encoding="utf-8").splitlines()
+    )
+    assert (
+        "weixin_allow_all_users=lowercase-unrelated"
+        in env_file.read_text(encoding="utf-8").splitlines()
+    )
 
 
 @pytest.mark.platforms("windows")
@@ -507,9 +627,9 @@ platforms:
         "migration",
         "up",
     ]
-    migration_args = (repo / "migration-args.log").read_text(
-        encoding="utf-8"
-    ).splitlines()
+    migration_args = (
+        (repo / "migration-args.log").read_text(encoding="utf-8").splitlines()
+    )
     assert "--no-deps" in migration_args
     assert "--no-TTY" in migration_args
     assert "hermes-gateway" in migration_args
@@ -652,6 +772,8 @@ elif args[:1] == ['compose'] and len(args) > 3:
             os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
     elif args[3] == 'up':
         event = 'up'
+        Path(os.environ['DEPLOY_RESTORED_FORK_IMAGE_LOG']).write_text(
+            os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
 if event:
     with open(os.environ['DEPLOY_EVENT_LOG'], 'a', encoding='utf-8') as stream:
         stream.write(event + '\\n')
@@ -673,6 +795,7 @@ if event:
         migration_log = tmp_path / "migration-args.json"
         generator_marker_log = tmp_path / "generator-marker.txt"
         fork_image_log = tmp_path / "fork-image.txt"
+        restored_fork_image_log = tmp_path / "restored-fork-image.txt"
         data_dir_log = tmp_path / "data-dir.txt"
         user_profile = tmp_path / "user-home"
         windows_data = user_profile / ".hermes"
@@ -684,6 +807,7 @@ if event:
         environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
         environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
         environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+        environment["DEPLOY_RESTORED_FORK_IMAGE_LOG"] = str(restored_fork_image_log)
         environment["DEPLOY_DATA_DIR_LOG"] = str(data_dir_log)
         environment["USERPROFILE"] = str(user_profile)
         environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
@@ -699,7 +823,7 @@ if event:
                 "-File",
                 str(ROOT / "docker" / "deploy-noclone.ps1"),
                 "-InstallDir",
-                "install",
+                str(install),
                 "-RepoRawUrl",
                 base_url,
                 "-EnvTemplateUrl",
@@ -725,9 +849,11 @@ if event:
         "migration",
         "up",
     ]
-    assert (install / "docker-compose.windows.yml").read_text(
-        encoding="utf-8"
-    ).startswith("# downloaded current compose")
+    assert (
+        (install / "docker-compose.windows.yml")
+        .read_text(encoding="utf-8")
+        .startswith("# downloaded current compose")
+    )
     assert (install / "docker" / "hermes-config.yaml").is_file()
     assert (install / "docker" / "hermes-env.example").is_file()
     assert (install / "docker" / "generate-secrets.ps1").is_file()
@@ -742,10 +868,14 @@ if event:
         r"\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
     )
     assert generator_marker_log.read_text(encoding="utf-8") == ""
-    assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")
-    assert Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve() == (
-        user_profile / ".hermes"
-    ).resolve()
+    assert fork_image_log.read_text(encoding="utf-8") == PINNED_IMAGE
+    assert restored_fork_image_log.read_text(encoding="utf-8") == (
+        "ghcr.io/untrusted/not-the-pinned-image"
+    )
+    assert (
+        Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve()
+        == (user_profile / ".hermes").resolve()
+    )
     assert (user_profile / ".hermes" / "existing-state").read_text(
         encoding="utf-8"
     ) == "preserved\n"
@@ -817,6 +947,8 @@ elif args[:1] == ['compose'] and len(args) > 3:
             os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
     elif args[3] == 'up':
         event = 'up'
+        Path(os.environ['DEPLOY_RESTORED_FORK_IMAGE_LOG']).write_text(
+            os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
 if event:
     with open(os.environ['DEPLOY_EVENT_LOG'], 'a', encoding='utf-8') as stream:
         stream.write(event + '\\n')
@@ -832,6 +964,7 @@ if event:
     migration_log = tmp_path / "migration-args.json"
     generator_marker_log = tmp_path / "generator-marker.txt"
     fork_image_log = tmp_path / "fork-image.txt"
+    restored_fork_image_log = tmp_path / "restored-fork-image.txt"
     data_dir_log = tmp_path / "data-dir.txt"
     user_profile = tmp_path / "user-home"
     windows_data = user_profile / ".hermes"
@@ -843,6 +976,7 @@ if event:
     environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
     environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
     environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+    environment["DEPLOY_RESTORED_FORK_IMAGE_LOG"] = str(restored_fork_image_log)
     environment["DEPLOY_DATA_DIR_LOG"] = str(data_dir_log)
     environment["USERPROFILE"] = str(user_profile)
     environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
@@ -893,10 +1027,14 @@ if event:
         r"\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
     )
     assert generator_marker_log.read_text(encoding="utf-8") == ""
-    assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")
-    assert Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve() == (
-        user_profile / ".hermes"
-    ).resolve()
+    assert fork_image_log.read_text(encoding="utf-8") == PINNED_IMAGE
+    assert restored_fork_image_log.read_text(encoding="utf-8") == (
+        "ghcr.io/untrusted/not-the-pinned-image"
+    )
+    assert (
+        Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve()
+        == (user_profile / ".hermes").resolve()
+    )
     assert (user_profile / ".hermes" / "existing-state").read_text(
         encoding="utf-8"
     ) == "preserved\n"

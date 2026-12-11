@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import secrets
 import stat
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from collections.abc import MutableMapping
 from io import StringIO
 from pathlib import Path
 
+from dotenv import dotenv_values
+from dotenv.parser import parse_stream
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
@@ -54,72 +57,87 @@ WEIXIN_VALUES = {
     "group_policy": "disabled",
     "base_url": "https://ilinkai.weixin.qq.com",
 }
-ENV_ASSIGNMENT = re.compile(
-    r"^\s*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$"
-)
-ENV_BARE_KEY = re.compile(
-    r"^\s*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+(?:#.*)?)?\s*$"
-)
+LEADING_BLANK_LINES = re.compile(r"(?:[ \t]*(?:\r\n|\n|\r))*")
+OWNED_ENV_KEYS = frozenset((*REQUIRED_CREDENTIAL_KEYS, *POLICY_VALUES.keys()))
 
 
 class MigrationError(Exception):
     pass
 
 
-def _declaration(line: str) -> tuple[str, str | None, str] | None:
-    original = line.rstrip("\r\n")
-    content = original.lstrip("\ufeff")
-    match = ENV_ASSIGNMENT.match(content)
-    if match is not None:
-        return match.group(1), match.group(2), original
-    match = ENV_BARE_KEY.match(content)
-    if match is None:
-        return None
-    return match.group(1), None, original
+def _dotenv_bindings(text: str) -> list:
+    body = text.removeprefix("\ufeff")
+    bindings = list(parse_stream(StringIO(body)))
+    if any(binding.error for binding in bindings):
+        raise MigrationError("data/.env contains invalid dotenv syntax")
+    if "".join(binding.original.string for binding in bindings) != body:
+        raise MigrationError("data/.env could not be parsed without losing text")
+    return bindings
 
 
-def _credentials_are_safe(lines: list[str]) -> bool:
-    declarations: dict[str, list[tuple[str | None, str]]] = {}
-    for line in lines:
-        parsed = _declaration(line)
-        if parsed is None:
-            continue
-        key, value, original = parsed
-        declarations.setdefault(key, []).append((value, original))
+def _effective_dotenv_values(text: str) -> dict[str, str | None]:
+    body = text.removeprefix("\ufeff")
+    return dict(dotenv_values(stream=StringIO(body)))
 
+
+def _assignment_text(binding: object) -> str:
+    original = binding.original.string
+    return original[LEADING_BLANK_LINES.match(original).end() :]
+
+
+def _plain_assignment(
+    binding: object,
+    key: str,
+    value: str,
+    effective: dict[str, str | None],
+) -> bool:
+    if binding.key != key or binding.value != value or effective.get(key) != value:
+        return False
+    assignment = f"{key}={value}"
+    return _assignment_text(binding) in {
+        assignment,
+        f"{assignment}\n",
+        f"{assignment}\r\n",
+    }
+
+
+def _declarations(bindings: list) -> dict[str, list]:
+    declarations = {key: [] for key in OWNED_ENV_KEYS}
+    for binding in bindings:
+        if binding.key in declarations:
+            declarations[binding.key].append(binding)
+    return declarations
+
+
+def _credentials_are_safe(
+    declarations: dict[str, list],
+    effective: dict[str, str | None],
+) -> bool:
     for key in REQUIRED_CREDENTIAL_KEYS:
-        values = declarations.get(key, [])
-        if len(values) != 1:
+        bindings = declarations[key]
+        if len(bindings) != 1:
             return False
-        value, original = values[0]
+        binding = bindings[0]
+        value = binding.value
         if (
-            value is None
-            or original != f"{key}={value}"
+            not isinstance(value, str)
             or CREDENTIAL_PATTERNS[key].fullmatch(value) is None
             or value in KNOWN_PUBLIC_CREDENTIAL_VALUES
+            or not _plain_assignment(binding, key, value, effective)
         ):
             return False
     return True
 
 
-def _policy_is_canonical(lines: list[str]) -> bool:
-    assignments = {
-        key: []
-        for key in POLICY_VALUES
-    }
-    for line in lines:
-        parsed = _declaration(line)
-        if parsed is None or parsed[0] not in assignments:
-            continue
-        key, value, original = parsed
-        assignments[key].append((original, value))
-
+def _policy_is_canonical(
+    declarations: dict[str, list],
+    effective: dict[str, str | None],
+) -> bool:
     for key, expected in POLICY_VALUES.items():
-        values = assignments[key]
-        if len(values) != 1:
-            return False
-        line, value = values[0]
-        if line != f"{key}={expected}" or value != expected:
+        bindings = declarations[key]
+        if len(bindings) != 1 or not _plain_assignment(
+            bindings[0], key, expected, effective
+        ):
             return False
     return True
 
@@ -129,30 +147,77 @@ def _line_ending(text: str) -> str:
     return "\r\n" if index > 0 and text[index - 1] == "\r" else "\n"
 
 
+def _generated_credential(key: str) -> str:
+    if key == "HERMES_DASHBOARD_BASIC_AUTH_USERNAME":
+        prefix = "hermes-"
+        return prefix + secrets.token_hex(8)
+    return secrets.token_hex(32)
+
+
+def _canonical_credential_values(
+    declarations: dict[str, list],
+    effective: dict[str, str | None],
+) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for key in REQUIRED_CREDENTIAL_KEYS:
+        bindings = declarations[key]
+        if len(bindings) == 1:
+            value = bindings[0].value
+        else:
+            value = None
+        if (
+            isinstance(value, str)
+            and CREDENTIAL_PATTERNS[key].fullmatch(value) is not None
+            and value not in KNOWN_PUBLIC_CREDENTIAL_VALUES
+            and _plain_assignment(bindings[0], key, value, effective)
+        ):
+            values[key] = value
+        else:
+            values[key] = _generated_credential(key)
+    return values
+
+
+def _leading_blank_lines(binding: object) -> str:
+    original = binding.original.string
+    lead = original[: len(original) - len(original.lstrip(" \t\r\n"))]
+    line_end = lead.rfind("\n")
+    return lead[: line_end + 1] if line_end >= 0 else ""
+
+
 def _migrate_env(text: str) -> str:
-    lines = text.splitlines(keepends=True)
-    if not _credentials_are_safe(lines):
-        raise MigrationError(
-            "required generated credential is missing, duplicated, or is not a "
-            "plain canonical generated value"
-        )
-    if _policy_is_canonical(lines):
+    bindings = _dotenv_bindings(text)
+    effective = _effective_dotenv_values(text)
+    declarations = _declarations(bindings)
+    if _credentials_are_safe(declarations, effective) and _policy_is_canonical(
+        declarations, effective
+    ):
         return text
 
+    credential_values = _canonical_credential_values(declarations, effective)
     retained = []
-    for line in lines:
-        parsed = _declaration(line)
-        if parsed is None or parsed[0] not in POLICY_VALUES:
-            retained.append(line)
-    output = "".join(retained)
+    for binding in bindings:
+        if binding.key in OWNED_ENV_KEYS:
+            retained.append(_leading_blank_lines(binding))
+        else:
+            retained.append(binding.original.string)
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    output = bom + "".join(retained)
     ending = _line_ending(text)
     if output and not output.endswith(("\n", "\r")):
         output += ending
-    output += ending.join(f"{key}={value}" for key, value in POLICY_VALUES.items())
+    output += ending.join(
+        [
+            *(f"{key}={value}" for key, value in credential_values.items()),
+            *(f"{key}={value}" for key, value in POLICY_VALUES.items()),
+        ]
+    )
     output += ending
-    if not _credentials_are_safe(output.splitlines(keepends=True)):
+    check_bindings = _dotenv_bindings(output)
+    check_effective = _effective_dotenv_values(output)
+    check_declarations = _declarations(check_bindings)
+    if not _credentials_are_safe(check_declarations, check_effective):
         raise MigrationError("required generated credentials failed final validation")
-    if not _policy_is_canonical(output.splitlines(keepends=True)):
+    if not _policy_is_canonical(check_declarations, check_effective):
         raise MigrationError("deployment policy failed final validation")
     return output
 
@@ -170,7 +235,9 @@ def _mapping(value: object, label: str) -> MutableMapping:
     return value
 
 
-def _existing_shape(root: MutableMapping, path: tuple[str, ...]) -> MutableMapping | None:
+def _existing_shape(
+    root: MutableMapping, path: tuple[str, ...]
+) -> MutableMapping | None:
     current = root
     for index, key in enumerate(path):
         if key not in current:
@@ -230,15 +297,23 @@ def _config_is_secure(config: MutableMapping) -> bool:
             return False
         if any(extra.get(key) != value for key, value in WEIXIN_VALUES.items()):
             return False
-        if any(key in shape and shape[key] != value for key, value in WEIXIN_VALUES.items()):
+        if any(
+            key in shape and shape[key] != value for key, value in WEIXIN_VALUES.items()
+        ):
             return False
 
     if "allow_all_users" in config and config["allow_all_users"] is not False:
         return False
     gateway = _existing_shape(config, ("gateway",))
-    if gateway is not None and "allow_all_users" in gateway and gateway["allow_all_users"] is not False:
+    if (
+        gateway is not None
+        and "allow_all_users" in gateway
+        and gateway["allow_all_users"] is not False
+    ):
         return False
-    return _dashboard_is_secure(config) and (gateway is None or _dashboard_is_secure(gateway))
+    return _dashboard_is_secure(config) and (
+        gateway is None or _dashboard_is_secure(gateway)
+    )
 
 
 def _dashboard_is_secure(root: MutableMapping) -> bool:
@@ -287,7 +362,9 @@ def _read_utf8(path: Path, label: str) -> str:
 
 
 def _stage(path: Path, data: bytes, mode: int) -> Path:
-    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.migration.", dir=path.parent)
+    descriptor, name = tempfile.mkstemp(
+        prefix=f".{path.name}.migration.", dir=path.parent
+    )
     temporary = Path(name)
     try:
         os.chmod(temporary, mode)
@@ -305,27 +382,39 @@ def _stage(path: Path, data: bytes, mode: int) -> Path:
 
 
 def _commit_atomically(changes: list[tuple[Path, bytes]]) -> None:
-    staged: list[tuple[Path, Path, int, int, int]] = []
+    staged: list[tuple[Path, Path, int, int, int, bool]] = []
     backups: dict[Path, Path] = {}
-    replaced: list[Path] = []
+    replaced: list[tuple[Path, bool]] = []
     metadata: dict[Path, tuple[int, int, int]] = {}
     try:
         for path, data in changes:
-            original = path.stat()
-            mode = stat.S_IMODE(original.st_mode)
-            owner = (original.st_uid, original.st_gid)
+            existed = path.exists()
+            if existed:
+                original = path.stat()
+                mode = 0o600 if path.name == ".env" else stat.S_IMODE(original.st_mode)
+                owner = (original.st_uid, original.st_gid)
+            else:
+                mode = 0o600
+                owner = (
+                    os.geteuid() if hasattr(os, "geteuid") else -1,
+                    os.getegid() if hasattr(os, "getegid") else -1,
+                )
             metadata[path] = (mode, *owner)
-            staged.append((path, _stage(path, data, mode), mode, *owner))
-        for path, _temporary, _mode, _uid, _gid in staged:
-            backups[path] = _stage(path, path.read_bytes(), 0o600)
-        for path, temporary, mode, uid, gid in staged:
+            staged.append((path, _stage(path, data, mode), mode, *owner, existed))
+        for path, _temporary, _mode, _uid, _gid, existed in staged:
+            if existed:
+                backups[path] = _stage(path, path.read_bytes(), 0o600)
+        for path, temporary, mode, uid, gid, existed in staged:
             os.chmod(temporary, mode)
-            if getattr(os, "geteuid", lambda: -1)() == 0:
+            if getattr(os, "geteuid", lambda: -1)() == 0 and uid >= 0:
                 os.chown(temporary, uid, gid)
             os.replace(temporary, path)
-            replaced.append(path)
+            replaced.append((path, existed))
     except Exception as error:
-        for path in reversed(replaced):
+        for path, existed in reversed(replaced):
+            if not existed:
+                path.unlink(missing_ok=True)
+                continue
             backup = backups.get(path)
             if backup is not None and backup.exists():
                 mode, uid, gid = metadata[path]
@@ -333,9 +422,11 @@ def _commit_atomically(changes: list[tuple[Path, bytes]]) -> None:
                 if getattr(os, "geteuid", lambda: -1)() == 0:
                     os.chown(backup, uid, gid)
                 os.replace(backup, path)
-        raise MigrationError("persisted security state could not be committed") from error
+        raise MigrationError(
+            "persisted security state could not be committed"
+        ) from error
     finally:
-        for _path, temporary, _mode, _uid, _gid in staged:
+        for _path, temporary, _mode, _uid, _gid, _existed in staged:
             temporary.unlink(missing_ok=True)
         for backup in backups.values():
             backup.unlink(missing_ok=True)
@@ -348,9 +439,9 @@ def migrate(data_dir: Path) -> None:
 
     env_path = data_dir / ".env"
     _refuse_symlink(env_path, "data/.env")
-    if not env_path.is_file():
-        raise MigrationError("data/.env is missing")
-    original_env = _read_utf8(env_path, "data/.env")
+    if env_path.exists() and not env_path.is_file():
+        raise MigrationError("data/.env is not a regular file")
+    original_env = _read_utf8(env_path, "data/.env") if env_path.exists() else ""
     migrated_env = _migrate_env(original_env)
 
     config_path = data_dir / "config.yaml"
@@ -364,7 +455,8 @@ def migrate(data_dir: Path) -> None:
         migrated_config = _migrate_yaml(original_config)
 
     changes = []
-    if migrated_env != original_env:
+    env_mode = stat.S_IMODE(env_path.stat().st_mode) if env_path.exists() else 0o600
+    if migrated_env != original_env or env_mode != 0o600:
         changes.append((env_path, migrated_env.encode("utf-8")))
     if migrated_config is not None and migrated_config != original_config:
         changes.append((config_path, migrated_config.encode("utf-8")))
@@ -392,7 +484,9 @@ def main() -> int:
         print(f"[migration] ERROR: {error}", file=sys.stderr)
         return 1
     except Exception:  # health: allow BLE001 -- CLI boundary must not expose persisted secrets in tracebacks
-        print("[migration] ERROR: deployment security migration failed", file=sys.stderr)
+        print(
+            "[migration] ERROR: deployment security migration failed", file=sys.stderr
+        )
         return 1
     print("[migration] Persisted deployment security state is valid")
     return 0

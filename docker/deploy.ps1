@@ -33,6 +33,7 @@ $ErrorActionPreference = 'Stop'
 $RepoUrl = 'https://github.com/JZKK720/hermes-agent.git'
 $RepoDir = 'hermes-agent'
 $ComposeFile = 'docker-compose.windows.yml'
+$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a'
 $RequiredCredentialKeys = @(
     'API_SERVER_KEY',
     'HERMES_DASHBOARD_BASIC_AUTH_USERNAME',
@@ -251,7 +252,7 @@ $migrationScript = (Resolve-Path -LiteralPath $migrationScriptPath).Path
 $migrationVolume = "${migrationScript}:/opt/migrate-deployment-security.py:ro"
 $hadForkImageOverride = Test-Path Env:HERMES_FORK_IMAGE
 $forkImageOverride = $env:HERMES_FORK_IMAGE
-$env:HERMES_FORK_IMAGE = ''
+$env:HERMES_FORK_IMAGE = $PinnedForkImage
 try {
     Invoke-Native {
         docker compose -f $ComposeFile run --rm --no-deps --no-TTY `
@@ -262,7 +263,7 @@ try {
     if ($hadForkImageOverride) {
         $env:HERMES_FORK_IMAGE = $forkImageOverride
     } else {
-        Remove-Item Env:HERMES_FORK_IMAGE -ErrorAction SilentlyContinue
+        $env:HERMES_FORK_IMAGE = $PinnedForkImage
     }
 }
 Assert-RequiredCredentials -Path $envPath

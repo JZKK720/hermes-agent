@@ -107,6 +107,10 @@ read_env_value() {
             }
             name = substr(line, 1, separator - 1)
             gsub(/[[:space:]]+$/, "", name)
+            if (length(name) >= 2 && substr(name, 1, 1) == "\047" &&
+                    substr(name, length(name), 1) == "\047") {
+                name = substr(name, 2, length(name) - 2)
+            }
             if (name == wanted) {
                 value = substr(line, separator + 1)
             }
@@ -133,6 +137,10 @@ read_env_assignment_line() {
             }
             name = substr(line, 1, separator - 1)
             gsub(/[[:space:]]+$/, "", name)
+            if (length(name) >= 2 && substr(name, 1, 1) == "\047" &&
+                    substr(name, length(name), 1) == "\047") {
+                name = substr(name, 2, length(name) - 2)
+            }
             if (name == wanted) {
                 original = $0
                 sub(/\r$/, "", original)
@@ -162,6 +170,10 @@ env_value_count() {
                 sub(/[[:space:]]+#.*$/, "", name)
             }
             gsub(/[[:space:]]+$/, "", name)
+            if (length(name) >= 2 && substr(name, 1, 1) == "\047" &&
+                    substr(name, length(name), 1) == "\047") {
+                name = substr(name, 2, length(name) - 2)
+            }
             if (name == wanted) {
                 count++
             }
@@ -229,6 +241,10 @@ policy_is_secure() {
                 sub(/[[:space:]]+#.*$/, "", name)
             }
             gsub(/[[:space:]]+$/, "", name)
+            if (length(name) >= 2 && substr(name, 1, 1) == "\047" &&
+                    substr(name, length(name), 1) == "\047") {
+                name = substr(name, 2, length(name) - 2)
+            }
             return name
         }
         {
@@ -262,6 +278,48 @@ generate_value() {
     esac
 }
 
+env_has_multiline_statement() {
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line == "" || substr(line, 1, 1) == "#") {
+                next
+            }
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (!separator) {
+                next
+            }
+            value = substr(line, separator + 1)
+            sub(/^[[:space:]]*/, "", value)
+            quote = substr(value, 1, 1)
+            if (quote != "\047" && quote != "\"") {
+                next
+            }
+            closed = 0
+            for (position = 2; position <= length(value); position++) {
+                character = substr(value, position, 1)
+                if (character == "\\") {
+                    position++
+                } else if (character == quote) {
+                    closed = 1
+                    break
+                }
+            }
+            if (!closed) {
+                multiline = 1
+                exit
+            }
+        }
+        END { exit multiline ? 1 : 0 }
+    ' "$ENV_FILE"
+}
+
 umask 077
 if [ -L "$DATA_DIR" ]; then
     die "refusing symlinked data directory: $DATA_DIR"
@@ -278,6 +336,9 @@ if [ ! -f "$ENV_FILE" ]; then
     log "Created $ENV_FILE from docker/hermes-env.example"
 fi
 chmod 600 "$ENV_FILE"
+if ! env_has_multiline_statement; then
+    die "ambiguous multiline dotenv statement; edit $ENV_FILE before generating credentials"
+fi
 
 VALUES=()
 NEEDS_UPDATE=0
@@ -323,6 +384,10 @@ awk '
             sub(/[[:space:]]+#.*$/, "", name)
         }
         gsub(/[[:space:]]+$/, "", name)
+        if (length(name) >= 2 && substr(name, 1, 1) == "\047" &&
+                substr(name, length(name), 1) == "\047") {
+            name = substr(name, 2, length(name) - 2)
+        }
         return name
     }
     {

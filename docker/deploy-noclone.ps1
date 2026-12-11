@@ -30,6 +30,7 @@
 
 .PARAMETER InstallDir
     Directory to install into. Defaults to ".\hermes-agent" in the current location.
+    Relative, drive-rooted, and UNC paths are supported.
 
 .PARAMETER Force
     Refresh deployment-owned files in an existing install directory without
@@ -44,7 +45,7 @@
 
 .EXAMPLE
     # Custom install directory
-    irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1 | iex -InstallDir C:\hermes
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1))) -InstallDir C:\hermes
 
 .EXAMPLE
     # Run from a saved copy
@@ -70,6 +71,7 @@ if ($ComposeFile -cne 'docker-compose.windows.yml') {
     throw '[hermes] ERROR: The native Windows installer supports only docker-compose.windows.yml and %USERPROFILE%\.hermes.'
 }
 
+$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a'
 $RepoRawUrl = $RepoRawUrl.TrimEnd('/')
 if (-not $EnvTemplateUrl) { $EnvTemplateUrl = "$RepoRawUrl/docker/hermes-env.example" }
 if (-not $SecretsGeneratorUrl) { $SecretsGeneratorUrl = "$RepoRawUrl/docker/generate-secrets.ps1" }
@@ -231,9 +233,17 @@ if ($ollamaOk) {
 }
 
 # ── Create install directory ──────────────────────────────────────────────────
-$InstallDirFull = (Resolve-Path -Path '.' -ErrorAction SilentlyContinue).Path
-if (-not $InstallDirFull) { $InstallDirFull = (Get-Location).Path }
-$InstallDirFull = Join-Path $InstallDirFull ($InstallDir -replace '^\.\\', '' -replace '^\./', '')
+try {
+    if ([System.IO.Path]::IsPathRooted($InstallDir)) {
+        $InstallDirFull = [System.IO.Path]::GetFullPath($InstallDir)
+    } else {
+        $InstallDirFull = [System.IO.Path]::GetFullPath(
+            (Join-Path (Get-Location).ProviderPath $InstallDir)
+        )
+    }
+} catch {
+    Write-Die "Could not resolve InstallDir '$InstallDir': $($_.Exception.Message)"
+}
 
 $composePath = Join-Path $InstallDirFull $ComposeFile
 $dockerDir = Join-Path $InstallDirFull 'docker'
@@ -314,7 +324,7 @@ try {
     $migrationVolume = "${migrationScript}:/opt/migrate-deployment-security.py:ro"
     $hadForkImageOverride = Test-Path Env:HERMES_FORK_IMAGE
     $forkImageOverride = $env:HERMES_FORK_IMAGE
-    $env:HERMES_FORK_IMAGE = ''
+    $env:HERMES_FORK_IMAGE = $PinnedForkImage
     try {
         Invoke-Native {
             docker compose -f $ComposeFile run --rm --no-deps --no-TTY `
@@ -325,7 +335,7 @@ try {
         if ($hadForkImageOverride) {
             $env:HERMES_FORK_IMAGE = $forkImageOverride
         } else {
-            Remove-Item Env:HERMES_FORK_IMAGE -ErrorAction SilentlyContinue
+            $env:HERMES_FORK_IMAGE = $PinnedForkImage
         }
     }
 

@@ -32,7 +32,10 @@ curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/de
 The script clones the repo, seeds `data/.env`, and recreates all services from
 the fork's GHCR-published
 `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`
-image pin with `docker-compose.upstream.yml`.
+image pin with `docker-compose.upstream.yml`. Every `up` runs the one-shot
+`security-migrate` service first and starts web/gateway only after that service
+has generated or validated the deployment credentials and migrated persisted
+security state successfully.
 
 ### Windows PowerShell
 
@@ -47,6 +50,17 @@ generator, the security migration, and the running containers all read the same
 replaced. If only an older repository-local `data/.env` exists, the installer
 imports it into `%USERPROFILE%\.hermes` before enforcing canonical values.
 
+For a piped install with custom parameters, create a scriptblock rather than
+passing parameters to `Invoke-Expression`:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1))) `
+  -InstallDir C:\hermes
+```
+
+Drive-rooted and UNC `-InstallDir` values are resolved without re-rooting them
+under the current directory.
+
 Routine updates on an existing machine stay pinned to the fork's GHCR image:
 
 ```bash
@@ -59,6 +73,10 @@ On Windows:
 ```powershell
 docker compose -f docker-compose.windows.yml up -d --pull always --force-recreate --remove-orphans
 ```
+
+Those Compose commands automatically run `security-migrate` before any
+long-lived service. If migration or validation fails, Compose does not start
+the web or gateway containers.
 
 **Explicit mutable override only:** to intentionally test the moving upstream Docker Hub tag, set `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` before running compose. Leave the variable unset for the immutable fork default.
 
@@ -87,11 +105,11 @@ For a direct native-Windows install, use one PowerShell data directory instead:
 ```powershell
 $DataDir = Join-Path $env:USERPROFILE '.hermes'
 powershell -NoProfile -ExecutionPolicy Bypass -File docker\generate-secrets.ps1 -DataDir $DataDir
-$Migration = "$(Resolve-Path docker\migrate-deployment-security.py):/opt/migrate-deployment-security.py:ro"
-docker compose -f docker-compose.windows.yml run --rm --no-deps --no-TTY `
-  --entrypoint= --volume $Migration gateway `
-  python3 /opt/migrate-deployment-security.py --data-dir /opt/data
 ```
+
+Do not invoke the migration script as a separate launch step. The
+`security-migrate` Compose service mounts the same directory and runs before
+`gateway` and `dashboard`.
 
 If a pre-migration Windows installation has only repository-local `data\` state
 and `%USERPROFILE%\.hermes` does not yet exist, create the canonical directory
@@ -121,7 +139,9 @@ docker compose -f docker-compose.windows.yml up -d --pull always --force-recreat
 ```
 
 The Windows lane intentionally has the `gateway` and `dashboard` services only;
-the repository/upstream lane retains the PostgreSQL service.
+the repository/upstream lane retains the PostgreSQL service. Both native
+Compose lanes enforce the migration dependency on every `up`, including a
+targeted start such as `up -d gateway`.
 
 ### Voice runtime note
 
@@ -225,18 +245,12 @@ via the QR wizard and saved below the active data directory at
 > **Weixin "Session expired" fix:** If the gateway logs `Session expired; pausing for 10 minutes`, check the active `.env` for a wrong `WEIXIN_BASE_URL=https://ilinkai.wechat.com` (missing `.qq.com`). The correct URL is `https://ilinkai.weixin.qq.com`. The migration rewrites this policy in the active state directory and the config template also pins it:
 >
 > ```bash
-> docker compose -f docker-compose.upstream.yml run --rm --no-deps --entrypoint "" hermes-gateway python3 -c "
-> import yaml
-> with open('/opt/data/config.yaml') as f:
->     cfg = yaml.safe_load(f)
-> wx = cfg.setdefault('platforms', {}).setdefault('weixin', {})
-> wx.setdefault('extra', {})['base_url'] = 'https://ilinkai.weixin.qq.com'
-> with open('/opt/data/config.yaml', 'w') as f:
->     yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True)
-> print('weixin base_url pinned')
-> "
-> docker restart hermes-gateway
+> docker compose -f docker-compose.upstream.yml up -d \
+>   --pull always --force-recreate --remove-orphans
 > ```
+>
+> This runs the pinned `security-migrate` service, canonicalizes the Weixin
+> env/config values, and recreates the gateway only after preflight succeeds.
 
 ### Active `config.yaml` — runtime settings
 
@@ -258,7 +272,7 @@ model:
 Then restart the containers:
 
 ```bash
-docker compose restart hermes-web hermes-gateway
+docker compose -f docker-compose.upstream.yml up -d --force-recreate hermes-web hermes-gateway
 ```
 
 ---
@@ -339,8 +353,14 @@ opt-in; keep the loopback mapping unless remote webhook delivery is required.
 ```bash
 docker compose down -v   # removes named volumes (including postgres_data — all DB rows gone)
 rm -rf data/             # removes persisted data (config, sessions, memories, weixin/accounts)
+bash docker/generate-secrets.sh
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
+
+On native Windows, remove only the intended state after stopping the stack,
+rerun `docker\generate-secrets.ps1 -DataDir $env:USERPROFILE\.hermes`, then use
+the `docker-compose.windows.yml up` command above. In either lane, do not use a
+bare container `restart` as a replacement for the Compose preflight.
 
 ---
 

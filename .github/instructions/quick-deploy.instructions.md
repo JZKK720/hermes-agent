@@ -40,7 +40,13 @@ Downloads the Windows Compose lane plus the deployment templates (no
 `git clone`), then creates `%USERPROFILE%\.hermes\.env`, runs the persisted-state
 migration against that same directory, and recreates the stack from the fork's
 GHCR image. Override the code download directory with `-InstallDir C:\hermes`;
-runtime state remains in `%USERPROFILE%\.hermes`.
+runtime state remains in `%USERPROFILE%\.hermes`. To pass custom parameters
+through a piped download, invoke a scriptblock:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1))) `
+  -InstallDir C:\hermes
+```
 
 ### Windows PowerShell (native, full clone)
 
@@ -65,7 +71,9 @@ The deployers use one authoritative state path per lane:
    `docker-compose.windows.yml`; it does not activate a second repository
    `data/.env`.
 3. Each lane generates canonical credentials, rewrites the owned policy keys,
-   and migrates persisted config before Compose starts.
+   and migrates persisted config before Compose starts. Direct `compose up`
+   repeats the same effective-state preflight through the one-shot
+   `security-migrate` service and refuses to launch web/gateway on failure.
 4. Existing Windows state is preserved. If `%USERPROFILE%\.hermes\.env` is
    absent, a legacy repository `data\.env` is imported before generation.
 5. Compose renders and starts the digest-pinned fork image.

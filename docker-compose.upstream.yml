@@ -7,6 +7,7 @@
 # Override HERMES_FORK_IMAGE if you want a different fork tag:
 #   HERMES_FORK_IMAGE=ghcr.io/jzkk720/hermes-agent:sha-abc1234 \
 #     docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
+# Every up waits for the exact-pinned security-migrate one-shot to complete.
 # Supported voice architecture for this lane:
 # - Hermes runtime comes from the published GHCR image in this compose file.
 # - Active voice provider and default voice come from mounted data/config.yaml.
@@ -49,10 +50,26 @@ x-hermes-common: &hermes-common
   extra_hosts:
     - "host.docker.internal:host-gateway"
   depends_on:
+    security-migrate:
+      condition: service_completed_successfully
     postgres:
       condition: service_healthy
 
 services:
+  security-migrate:
+    image: ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a
+    pull_policy: always
+    restart: "no"
+    entrypoint: []
+    command:
+      - python3
+      - /opt/migrate-deployment-security.py
+      - --data-dir
+      - /opt/data
+    volumes:
+      - ./data:/opt/data
+      - ./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro
+
   hermes-web:
     <<: *hermes-common
     container_name: hermes-web
@@ -142,6 +159,8 @@ services:
       - "127.0.0.1:8642:8642"
       - "127.0.0.1:8644:8644"
     depends_on:
+      security-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       hermes-web:

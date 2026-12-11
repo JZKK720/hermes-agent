@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -165,7 +167,10 @@ def test_migration_owns_exact_env_policy_and_preserves_unrelated_lines(
         "TRAILING_SETTING=still-here",
     ]
     migrated = env_file.read_bytes()
-    assert all(value not in (first.stdout + first.stderr) for value in REQUIRED_CREDENTIALS.values())
+    assert all(
+        value not in (first.stdout + first.stderr)
+        for value in REQUIRED_CREDENTIALS.values()
+    )
 
     second = _run_migration(data_dir)
     assert second.returncode == 0, second.stderr
@@ -173,7 +178,7 @@ def test_migration_owns_exact_env_policy_and_preserves_unrelated_lines(
 
 
 @pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_VALUES)
-def test_migration_rejects_known_public_credentials_without_partial_write(
+def test_migration_rotates_known_public_credentials_without_exposing_them(
     tmp_path: Path,
     key: str,
     legacy_value: str,
@@ -191,17 +196,27 @@ def test_migration_rejects_known_public_credentials_without_partial_write(
         encoding="utf-8",
     )
     env_file.write_text(
-        env_file.read_text(encoding="utf-8")
-        .replace("WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"),
+        env_file.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
         encoding="utf-8",
     )
-    before = env_file.read_bytes()
-
     result = _run_migration(data_dir)
 
-    assert result.returncode != 0
-    assert env_file.read_bytes() == before
+    assert result.returncode == 0, result.stderr
+    assignments = _env_assignments(env_file)
+    assert len(assignments[key]) == 1
+    assert assignments[key][0] != legacy_value
+    assert (
+        re.fullmatch(r"hermes-[0-9a-f]{16}", assignments[key][0])
+        if key == "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"
+        else re.fullmatch(r"[0-9a-f]{64}", assignments[key][0])
+    )
     assert legacy_value not in (result.stdout + result.stderr)
+    migrated = env_file.read_bytes()
+    second = _run_migration(data_dir)
+    assert second.returncode == 0, second.stderr
+    assert env_file.read_bytes() == migrated
 
 
 def test_migration_secures_every_weixin_shape_and_dashboard_alias(
@@ -300,8 +315,7 @@ weixin:
         == "keep-gateway-platforms"
     )
     assert (
-        config["gateway"]["weixin"]["extra"]["retained_extra"]
-        == "keep-gateway-weixin"
+        config["gateway"]["weixin"]["extra"]["retained_extra"] == "keep-gateway-weixin"
     )
     assert config["weixin"]["extra"]["retained_extra"] == "keep-top-weixin"
 
@@ -384,8 +398,9 @@ def test_migration_rejects_invalid_yaml_before_writing_either_file(
     data_dir = tmp_path / "data"
     env_file = _write_valid_env(data_dir)
     env_file.write_text(
-        env_file.read_text(encoding="utf-8")
-        .replace("WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"),
+        env_file.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
         encoding="utf-8",
     )
     config_path = data_dir / "config.yaml"
@@ -403,23 +418,22 @@ def test_migration_rejects_invalid_yaml_before_writing_either_file(
     assert config_path.read_bytes() == config_before
 
 
-def test_migration_rejects_duplicate_generated_credential(
+def test_migration_rotates_duplicate_generated_credential(
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "data"
     env_file = _write_valid_env(data_dir)
     env_file.write_text(
-        env_file.read_text(encoding="utf-8")
-        + "API_SERVER_KEY=second-generated-key\n",
+        env_file.read_text(encoding="utf-8") + "API_SERVER_KEY=second-generated-key\n",
         encoding="utf-8",
     )
-    before = env_file.read_bytes()
-
     result = _run_migration(data_dir)
 
-    assert result.returncode != 0
-    assert env_file.read_bytes() == before
-    assert "generated credential" in result.stderr
+    assert result.returncode == 0, result.stderr
+    values = _env_assignments(env_file)["API_SERVER_KEY"]
+    assert len(values) == 1
+    assert re.fullmatch(r"[0-9a-f]{64}", values[0])
+    assert "second-generated-key" not in env_file.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -452,7 +466,7 @@ def test_migration_rejects_duplicate_generated_credential(
         ),
     ),
 )
-def test_migration_rejects_noncanonical_runtime_equivalent_credentials(
+def test_migration_rotates_noncanonical_runtime_equivalent_credentials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     key: str,
@@ -463,20 +477,27 @@ def test_migration_rejects_noncanonical_runtime_equivalent_credentials(
     data_dir = tmp_path / "data"
     env_file = _write_valid_env(data_dir)
     original = env_file.read_text(encoding="utf-8")
-    modified = original.replace(f"{key}={REQUIRED_CREDENTIALS[key]}", f"{key}={source_value}")
+    modified = original.replace(
+        f"{key}={REQUIRED_CREDENTIALS[key]}", f"{key}={source_value}"
+    )
     modified = modified.replace(
         "WEIXIN_ALLOW_ALL_USERS=0",
         "WEIXIN_ALLOW_ALL_USERS=1",
     )
     env_file.write_text(modified, encoding="utf-8")
     assert dotenv_values(stream=StringIO(modified))[key] == effective_value
-    before = env_file.read_bytes()
-
     result = _run_migration(data_dir)
 
-    assert result.returncode != 0
-    assert env_file.read_bytes() == before
-    assert "generated credential" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assignments = _env_assignments(env_file)
+    assert len(assignments[key]) == 1
+    assert assignments[key][0] != effective_value
+    assert (
+        re.fullmatch(r"hermes-[0-9a-f]{16}", assignments[key][0])
+        if key == "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"
+        else re.fullmatch(r"[0-9a-f]{64}", assignments[key][0])
+    )
+    assert effective_value not in (result.stdout + result.stderr)
 
 
 def test_migration_rewrites_bare_policy_declarations(tmp_path: Path) -> None:
@@ -538,7 +559,7 @@ def test_migration_rolls_back_both_files_if_atomic_commit_fails(
     assert not list(data_dir.glob(".*.migration.*"))
 
 
-def test_migration_rejects_missing_credentials_before_writing_config(
+def test_migration_generates_missing_credentials_before_writing_config(
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "data"
@@ -553,12 +574,115 @@ def test_migration_rejects_missing_credentials_before_writing_config(
         "weixin:\n  extra:\n    dm_policy: open\n",
         encoding="utf-8",
     )
-    env_before = env_file.read_bytes()
-    config_before = config_path.read_bytes()
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    assignments = _env_assignments(env_file)
+    assert re.fullmatch(r"[0-9a-f]{64}", assignments["API_SERVER_KEY"][0])
+    assert re.fullmatch(
+        r"hermes-[0-9a-f]{16}",
+        assignments["HERMES_DASHBOARD_BASIC_AUTH_USERNAME"][0],
+    )
+    assert re.fullmatch(
+        r"[0-9a-f]{64}",
+        assignments["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"][0],
+    )
+    assert re.fullmatch(
+        r"[0-9a-f]{64}",
+        assignments["HERMES_DASHBOARD_BASIC_AUTH_SECRET"][0],
+    )
+    assert _yaml_load(config_path)["weixin"]["extra"]["dm_policy"] == "disabled"
+
+
+def test_migration_removes_quoted_key_override_and_keeps_unrelated_multiline_value(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    original = env_file.read_text(encoding="utf-8")
+    pem = (
+        'TLS_KEY="-----BEGIN SCRATCH-----\n'
+        "API_SERVER_KEY=look-alike-inside-value\n"
+        '-----END SCRATCH-----"\n'
+    )
+    modified = original.replace(
+        f"API_SERVER_KEY={REQUIRED_CREDENTIALS['API_SERVER_KEY']}\n",
+        (
+            f"API_SERVER_KEY={REQUIRED_CREDENTIALS['API_SERVER_KEY']}\n"
+            "'API_SERVER_KEY'=public-override\n"
+        ),
+    )
+    env_file.write_text("export NOTE=preserved\n" + pem + modified, encoding="utf-8")
+    assert dotenv_values(env_file)["API_SERVER_KEY"] == "public-override"
 
     result = _run_migration(data_dir)
 
-    assert result.returncode != 0
-    assert env_file.read_bytes() == env_before
-    assert config_path.read_bytes() == config_before
-    assert "generated credential" in result.stderr
+    assert result.returncode == 0, result.stderr
+    migrated = env_file.read_text(encoding="utf-8")
+    assert "export NOTE=preserved\n" in migrated
+    assert pem in migrated
+    assert "'API_SERVER_KEY'" not in migrated
+    assert dotenv_values(env_file)["API_SERVER_KEY"] != "public-override"
+    lines = migrated.splitlines()
+    assert (
+        sum(
+            re.fullmatch(r"API_SERVER_KEY=[0-9a-f]{64}", line) is not None
+            for line in lines
+        )
+        == 1
+    )
+    stable = env_file.read_bytes()
+    assert _run_migration(data_dir).returncode == 0
+    assert env_file.read_bytes() == stable
+
+
+@pytest.mark.platforms("posix")
+def test_migration_restricts_existing_env_permissions(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    env_file.write_text(_canonical_env(), encoding="utf-8")
+    env_file.chmod(0o644)
+
+    migration.migrate(data_dir)
+
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+
+def test_migration_replaces_only_owned_multiline_binding(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    original = env_file.read_text(encoding="utf-8")
+    password = REQUIRED_CREDENTIALS["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]
+    unrelated = (
+        'PRIVATE_NOTE="first line\n'
+        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=look-alike\n"
+        'last line"\n'
+    )
+    env_file.write_text(
+        unrelated
+        + original.replace(
+            f"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD={password}\n",
+            'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="line one\nline two"\n',
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    migrated = env_file.read_text(encoding="utf-8")
+    assert unrelated in migrated
+    assert "line one\nline two" not in migrated
+    password_lines = [
+        line
+        for line in migrated.splitlines()
+        if re.fullmatch(r"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=[0-9a-f]{64}", line)
+    ]
+    assert len(password_lines) == 1
+    assert re.fullmatch(
+        r"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=[0-9a-f]{64}",
+        password_lines[0],
+    )

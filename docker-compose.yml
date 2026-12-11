@@ -10,12 +10,14 @@
 #   docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 #
 # Services:
+#   security-migrate — one-shot persisted credential/policy/config preflight
 #   hermes-web     — Hermes web UI on :9119
 #   hermes-gateway — Gateway runner with WeChat personal (weixin) platform enabled.
 #                    No host ports — weixin uses outbound long-poll to Tencent iLink.
 #   postgres       — PostgreSQL :5432 (database persisted in the postgres_data volume)
 #
-# Both hermes services share the same ./data volume.
+# Both hermes services share the same ./data volume; the one-shot preflight
+# mounts it first and blocks them unless the effective state is secure.
 # Bootstrap (config copy, skills sync) is idempotent — safe to run in parallel.
 #
 # Hermes web UI:                  http://localhost:9119
@@ -73,10 +75,25 @@ x-hermes-common: &hermes-common
     # On Linux Docker, resolves host.docker.internal → host network
     - "host.docker.internal:host-gateway"
   depends_on:
+    security-migrate:
+      condition: service_completed_successfully
     postgres:
       condition: service_healthy
 
 services:
+  security-migrate:
+    image: ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a
+    pull_policy: always
+    restart: "no"
+    entrypoint: []
+    command:
+      - python3
+      - /opt/migrate-deployment-security.py
+      - --data-dir
+      - /opt/data
+    volumes:
+      - ./data:/opt/data
+      - ./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro
 
   hermes-web:
     <<: *hermes-common
@@ -150,6 +167,8 @@ services:
       - "127.0.0.1:8644:8644"
     # Wait for hermes-web's healthcheck so config bootstrap is complete before gateway reads it
     depends_on:
+      security-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       hermes-web:

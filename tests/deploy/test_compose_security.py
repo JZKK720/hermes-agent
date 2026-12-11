@@ -21,6 +21,15 @@ COMPOSE_FILES = (
     "docker-compose.upstream.yml",
     "docker-compose.windows.yml",
 )
+PINNED_IMAGE = (
+    "ghcr.io/jzkk720/hermes-agent:sha-251d267"
+    "@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a"
+)
+SECURITY_LAUNCH_SERVICES = {
+    "docker-compose.yml": ("hermes-web", "hermes-gateway"),
+    "docker-compose.upstream.yml": ("hermes-web", "hermes-gateway"),
+    "docker-compose.windows.yml": ("gateway", "dashboard"),
+}
 MIGRATION = ROOT / "docker" / "migrate-deployment-security.py"
 CANONICAL_CREDENTIALS = {
     "API_SERVER_KEY": "a" * 64,
@@ -173,15 +182,49 @@ def test_windows_compose_uses_one_authoritative_data_path() -> None:
 
     for service in ("gateway", "dashboard"):
         env_files = services[service]["env_file"]
-        assert env_files == [
-            {"path": "${USERPROFILE}/.hermes/.env", "required": True}
-        ]
+        assert env_files == [{"path": "${USERPROFILE}/.hermes/.env", "required": True}]
         data_mounts = [
             volume
             for volume in services[service]["volumes"]
             if isinstance(volume, str) and volume.endswith(":/opt/data")
         ]
         assert data_mounts == ["${USERPROFILE}/.hermes:/opt/data"]
+
+
+@pytest.mark.parametrize("name", COMPOSE_FILES)
+def test_compose_security_migrate_is_an_exact_pinned_one_shot(name: str) -> None:
+    compose = _load_yaml(ROOT / name)
+    service = compose["services"]["security-migrate"]
+    data_path = (
+        "${USERPROFILE}/.hermes" if name == "docker-compose.windows.yml" else "./data"
+    )
+
+    assert service["image"] == PINNED_IMAGE
+    assert service["pull_policy"] == "always"
+    assert service["restart"] == "no"
+    assert f"{data_path}:/opt/data" in service["volumes"]
+    assert (
+        "./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
+    ) in service["volumes"]
+    assert service["command"] == [
+        "python3",
+        "/opt/migrate-deployment-security.py",
+        "--data-dir",
+        "/opt/data",
+    ]
+    assert "env_file" not in service
+    assert "ports" not in service
+
+
+@pytest.mark.parametrize("name", COMPOSE_FILES)
+def test_compose_launch_services_wait_for_successful_security_migration(
+    name: str,
+) -> None:
+    services = _load_yaml(ROOT / name)["services"]
+
+    for launch_service in SECURITY_LAUNCH_SERVICES[name]:
+        dependency = services[launch_service]["depends_on"]["security-migrate"]
+        assert dependency == {"condition": "service_completed_successfully"}
 
 
 @pytest.mark.parametrize(
@@ -227,7 +270,9 @@ def generator_repo(tmp_path: Path) -> Path:
     docker_dir = repo / "docker"
     docker_dir.mkdir(parents=True)
     shutil.copy2(script, docker_dir / script.name)
-    shutil.copy2(ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example")
+    shutil.copy2(
+        ROOT / "docker" / "hermes-env.example", docker_dir / "hermes-env.example"
+    )
     return repo
 
 
@@ -312,7 +357,9 @@ def test_generator_fills_missing_required_values_without_printing_them(
     env_file = generator_repo / "data" / ".env"
     values = _env_values(env_file)
     assert all(values[key] for key in REQUIRED_CREDENTIALS)
-    assert not any(values[key] in (result.stdout + result.stderr) for key in REQUIRED_CREDENTIALS)
+    assert not any(
+        values[key] in (result.stdout + result.stderr) for key in REQUIRED_CREDENTIALS
+    )
 
 
 def test_generator_rotate_replaces_only_owned_key_lines(generator_repo: Path) -> None:
@@ -322,10 +369,7 @@ def test_generator_rotate_replaces_only_owned_key_lines(generator_repo: Path) ->
     original_lines = [
         "# retained comment",
         "UNRELATED_SETTING=keep-exactly",
-        *(
-            f"{key}=old-{index}"
-            for index, key in enumerate(REQUIRED_CREDENTIALS)
-        ),
+        *(f"{key}=old-{index}" for index, key in enumerate(REQUIRED_CREDENTIALS)),
         *(f"{key}={value}" for key, value in OWNED_POLICY.items()),
         "TRAILING_SETTING=still-here",
         "",
@@ -367,10 +411,7 @@ def test_generator_canonicalizes_safe_policy_aliases(generator_repo: Path) -> No
                     f"{key}={CANONICAL_CREDENTIALS[key]}"
                     for key in REQUIRED_CREDENTIALS
                 ),
-                *(
-                    f" export {key} = {value}"
-                    for key, value in OWNED_POLICY.items()
-                ),
+                *(f" export {key} = {value}" for key, value in OWNED_POLICY.items()),
                 "UNRELATED=preserved",
                 "",
             ]
@@ -388,6 +429,70 @@ def test_generator_canonicalizes_safe_policy_aliases(generator_repo: Path) -> No
     ]
     assert policy_lines == [f"{key}={value}" for key, value in OWNED_POLICY.items()]
     assert _env_values(env_file)["UNRELATED"] == "preserved"
+
+
+def test_generator_refuses_multiline_env_before_rewriting(generator_repo: Path) -> None:
+    data_dir = generator_repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    multiline = 'TLS_KEY="first line\nAPI_SERVER_KEY=look-alike-line\nlast line"\n'
+    env_file.write_text(
+        multiline
+        + "\n".join(
+            [
+                *(f"{key}={value}" for key, value in CANONICAL_CREDENTIALS.items()),
+                *(f"{key}={value}" for key, value in OWNED_POLICY.items()),
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0",
+            "WEIXIN_ALLOW_ALL_USERS=1",
+        ),
+        encoding="utf-8",
+    )
+    before = env_file.read_bytes()
+
+    result = _run_generator(generator_repo)
+
+    assert result.returncode != 0
+    assert "multiline" in result.stderr.lower()
+    assert env_file.read_bytes() == before
+
+
+def test_generator_preserves_lowercase_owned_key_lookalikes(
+    generator_repo: Path,
+) -> None:
+    data_dir = generator_repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "api_server_key=lowercase-unrelated",
+                "weixin_allow_all_users=lowercase-unrelated",
+                *(f"{key}={value}" for key, value in CANONICAL_CREDENTIALS.items()),
+                "WEIXIN_ALLOW_ALL_USERS=1",
+                *(
+                    f"{key}={value}"
+                    for key, value in OWNED_POLICY.items()
+                    if key != "WEIXIN_ALLOW_ALL_USERS"
+                ),
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_generator(generator_repo)
+
+    assert result.returncode == 0, result.stderr
+    migrated = env_file.read_text(encoding="utf-8")
+    assert "api_server_key=lowercase-unrelated" in migrated.splitlines()
+    assert "weixin_allow_all_users=lowercase-unrelated" in migrated.splitlines()
 
 
 @pytest.mark.parametrize(
@@ -441,7 +546,10 @@ def test_generator_replaces_noncanonical_runtime_equivalent_credentials(
     ]
     env_file = data_dir / ".env"
     env_file.write_text("\n".join(lines), encoding="utf-8")
-    assert dotenv_values(stream=StringIO(env_file.read_text(encoding="utf-8")))[key] == effective_value
+    assert (
+        dotenv_values(stream=StringIO(env_file.read_text(encoding="utf-8")))[key]
+        == effective_value
+    )
 
     result = _run_generator(generator_repo)
 
@@ -494,7 +602,13 @@ def test_migrated_effective_compose_config_uses_only_authoritative_data(
     docker_dir = project / "docker"
     docker_dir.mkdir(parents=True)
     shutil.copy2(ROOT / compose_name, project / compose_name)
-    shutil.copy2(ROOT / "docker" / "hermes-config.yaml", docker_dir / "hermes-config.yaml")
+    shutil.copy2(
+        ROOT / "docker" / "hermes-config.yaml", docker_dir / "hermes-config.yaml"
+    )
+    shutil.copy2(
+        ROOT / "docker" / "migrate-deployment-security.py",
+        docker_dir / "migrate-deployment-security.py",
+    )
     profile_home = tmp_path / "profile"
     data_dir = profile_home / ".hermes" if windows_lane else project / "data"
     data_dir.mkdir(parents=True)
