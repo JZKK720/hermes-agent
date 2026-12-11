@@ -13,6 +13,11 @@ COMPOSE_HERMES_SERVICES = (
     ("docker-compose.upstream.yml", ("hermes-web", "hermes-gateway")),
     ("docker-compose.windows.yml", ("gateway", "dashboard")),
 )
+WEB_HEALTHCHECK_COMPOSE_FILES = (
+    "docker-compose.yml",
+    "docker-compose.upstream.yml",
+)
+WEB_HEALTHCHECK_URL = "http://127.0.0.1:9119/api/health"
 
 
 def test_all_compose_lanes_pin_same_hermes_digest() -> None:
@@ -31,3 +36,20 @@ def test_all_compose_lanes_pin_same_hermes_digest() -> None:
             assert resolved == EXPECTED, (
                 f"{name}:{service_name} resolves to {resolved!r}, expected {EXPECTED!r}"
             )
+
+
+def test_web_healthcheck_probes_local_health_endpoint() -> None:
+    yaml = YAML(typ="safe")
+
+    for name in WEB_HEALTHCHECK_COMPOSE_FILES:
+        compose = yaml.load((ROOT / name).read_text(encoding="utf-8"))
+        healthcheck = compose["services"]["hermes-web"]["healthcheck"]
+        command = healthcheck["test"]
+        rendered = " ".join(command)
+
+        assert WEB_HEALTHCHECK_URL in rendered, (
+            f"{name}: hermes-web healthcheck does not use {WEB_HEALTHCHECK_URL}"
+        )
+        assert "/api/status" not in rendered, (
+            f"{name}: hermes-web healthcheck must not probe /api/status"
+        )
