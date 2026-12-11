@@ -5,8 +5,8 @@
 #
 # First-run setup:
 #   mkdir -p data
-#   cp docker/hermes-env.example data/.env
-#   # Edit data/.env if needed, then:
+#   bash docker/generate-secrets.sh
+#   # Add optional provider keys to data/.env if needed, then:
 #   docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 #
 # Services:
@@ -66,9 +66,9 @@ x-hermes-common: &hermes-common
   #   DATABASE_URL       — nothing in the image reads it (see the postgres service).
   # HERMES_WRITE_SAFE_ROOT is set on each service, where it actually takes effect.
   env_file:
-    # User secrets — copy docker/hermes-env.example → data/.env and fill in
+    # Required local secrets — generated into the gitignored data/.env.
     - path: ./data/.env
-      required: false
+      required: true
   extra_hosts:
     # On Linux Docker, resolves host.docker.internal → host network
     - "host.docker.internal:host-gateway"
@@ -84,7 +84,7 @@ services:
     # Bind 0.0.0.0 inside the container so Docker port forwarding works.
     # Host-side binding is 127.0.0.1 (see ports below) so it's not LAN-exposed.
     # Upstream 0.17+ requires auth for non-loopback binds — basic_auth is
-    # configured in data/config.yaml (username=admin, password=hermes).
+    # configured by required HERMES_DASHBOARD_BASIC_AUTH_* values in data/.env.
     # Voice packages are baked into the image (Dockerfile uv pip install); the old startup
     # `pip show …|| pip install …` prefix was dead weight (the venv ships without `pip`).
     # Pass the subcommand directly so the s6 boot reconciler reads this container's role from
@@ -122,10 +122,10 @@ services:
     # argv exactly as the image expects (a shell wrapper hides it — see hermes-web above).
     command: ["gateway", "run"]
     environment:
-      - API_SERVER_KEY=${API_SERVER_KEY:-3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb}
       - API_SERVER_HOST=0.0.0.0
       - API_SERVER_CORS_ORIGINS=http://localhost:8788,http://host.docker.internal:8788,http://127.0.0.1:5173,http://localhost:5173
-      - GATEWAY_ALLOW_ALL_USERS=true
+      - GATEWAY_ALLOW_ALL_USERS=false
+      - WEIXIN_ALLOW_ALL_USERS=0
       # /opt/data is the image default (Dockerfile:396). /workspace MUST be
       # added or agent/file_safety.py denies every write under it — the mount
       # would look correct and fail silently with an "outside

@@ -45,7 +45,7 @@ x-hermes-common: &hermes-common
   #   DATABASE_URL       — nothing in the image reads it (see the postgres service).
   env_file:
     - path: ./data/.env
-      required: false
+      required: true
   extra_hosts:
     - "host.docker.internal:host-gateway"
   depends_on:
@@ -59,7 +59,7 @@ services:
     # Bind 0.0.0.0 inside the container so Docker port forwarding works.
     # Host-side binding is 127.0.0.1 (see ports below) so it's not LAN-exposed.
     # Upstream 0.17+ requires auth for non-loopback binds — basic_auth is
-    # configured in data/config.yaml (username=admin, password=hermes).
+    # configured by required HERMES_DASHBOARD_BASIC_AUTH_* values in data/.env.
     # Voice packages (edge-tts, piper-tts) are baked into the image (Dockerfile uv pip install), so
     # the old `pip show …|| pip install …` startup bootstrap was dead weight — the venv ships
     # without `pip`, so it always fell through to the install and did nothing.
@@ -111,10 +111,10 @@ services:
     # argv exactly as the image expects (a shell wrapper hides it — see the hermes-web note).
     command: ["gateway", "run"]
     environment:
-      - API_SERVER_KEY=${API_SERVER_KEY:-28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216}
       - API_SERVER_HOST=0.0.0.0
       - API_SERVER_CORS_ORIGINS=http://localhost:8788,http://host.docker.internal:8788
-      - GATEWAY_ALLOW_ALL_USERS=true
+      - GATEWAY_ALLOW_ALL_USERS=false
+      - WEIXIN_ALLOW_ALL_USERS=0
       # /opt/data is the image default (Dockerfile:396). /workspace MUST be
       # added or agent/file_safety.py denies every write under it — the mount
       # would look correct and fail silently with an "outside

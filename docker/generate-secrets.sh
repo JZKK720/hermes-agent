@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+DATA_DIR="$REPO_DIR/data"
+ENV_FILE="$DATA_DIR/.env"
+ENV_TEMPLATE="$SCRIPT_DIR/hermes-env.example"
+REQUIRED_KEYS=(
+    API_SERVER_KEY
+    HERMES_DASHBOARD_BASIC_AUTH_USERNAME
+    HERMES_DASHBOARD_BASIC_AUTH_PASSWORD
+    HERMES_DASHBOARD_BASIC_AUTH_SECRET
+)
+
+ROTATE=0
+case "${1:-}" in
+    "")
+        ;;
+    --rotate)
+        ROTATE=1
+        ;;
+    *)
+        echo "Usage: bash docker/generate-secrets.sh [--rotate]" >&2
+        exit 2
+        ;;
+esac
+if [ "$#" -gt 1 ]; then
+    echo "Usage: bash docker/generate-secrets.sh [--rotate]" >&2
+    exit 2
+fi
+
+log() {
+    printf '[secrets] %s\n' "$*"
+}
+
+die() {
+    printf '[secrets] ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+random_hex() {
+    local byte_count="$1"
+    local value
+
+    if command -v openssl >/dev/null 2>&1; then
+        value="$(openssl rand -hex "$byte_count")"
+    elif command -v od >/dev/null 2>&1 && [ -r /dev/urandom ]; then
+        value="$(od -An -N"$byte_count" -tx1 /dev/urandom | tr -d '[:space:]')"
+    else
+        die "openssl or /dev/urandom with od is required to generate credentials"
+    fi
+    [ "${#value}" -eq "$((byte_count * 2))" ] ||
+        die "credential generator returned an invalid value"
+    printf '%s' "$value"
+}
+
+read_env_value() {
+    local key="$1"
+
+    awk -v wanted="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (!separator) {
+                next
+            }
+            name = substr(line, 1, separator - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
+                value = substr(line, separator + 1)
+            }
+        }
+        END { printf "%s", value }
+    ' "$ENV_FILE"
+}
+
+value_is_set() {
+    local value="$1"
+
+    case "$value" in
+        ""|'""'|"''") return 1 ;;
+        *[![:space:]]*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+generate_value() {
+    case "$1" in
+        API_SERVER_KEY|HERMES_DASHBOARD_BASIC_AUTH_PASSWORD|HERMES_DASHBOARD_BASIC_AUTH_SECRET)
+            random_hex 32
+            ;;
+        HERMES_DASHBOARD_BASIC_AUTH_USERNAME)
+            printf 'hermes-%s' "$(random_hex 8)"
+            ;;
+        *)
+            die "unknown owned credential: $1"
+            ;;
+    esac
+}
+
+umask 077
+if [ -L "$DATA_DIR" ]; then
+    die "refusing symlinked data directory: $DATA_DIR"
+fi
+mkdir -p "$DATA_DIR"
+chmod 700 "$DATA_DIR"
+
+if [ -L "$ENV_FILE" ]; then
+    die "refusing symlinked credential file: $ENV_FILE"
+fi
+if [ ! -f "$ENV_FILE" ]; then
+    [ -f "$ENV_TEMPLATE" ] || die "missing credential template: $ENV_TEMPLATE"
+    cp "$ENV_TEMPLATE" "$ENV_FILE"
+    log "Created data/.env from docker/hermes-env.example"
+fi
+chmod 600 "$ENV_FILE"
+
+VALUES=()
+NEEDS_UPDATE=0
+for index in "${!REQUIRED_KEYS[@]}"; do
+    key="${REQUIRED_KEYS[$index]}"
+    existing="$(read_env_value "$key")"
+    if [ "$ROTATE" -eq 0 ] && value_is_set "$existing"; then
+        VALUES["$index"]="$existing"
+    else
+        VALUES["$index"]="$(generate_value "$key")"
+        NEEDS_UPDATE=1
+    fi
+done
+
+if [ "$NEEDS_UPDATE" -eq 0 ]; then
+    log "Required credentials already exist; nothing was changed"
+    exit 0
+fi
+
+TEMP_FILE="$(mktemp "$DATA_DIR/.env.generated.XXXXXX")"
+trap 'rm -f "$TEMP_FILE"' EXIT
+chmod 600 "$TEMP_FILE"
+
+awk '
+    function env_name(line, separator, name) {
+        sub(/\r$/, "", line)
+        sub(/^[[:space:]]*/, "", line)
+        if (line ~ /^export[[:space:]]+/) {
+            sub(/^export[[:space:]]+/, "", line)
+        }
+        separator = index(line, "=")
+        if (!separator) {
+            return ""
+        }
+        name = substr(line, 1, separator - 1)
+        gsub(/[[:space:]]+$/, "", name)
+        return name
+    }
+    {
+        name = env_name($0)
+        if (name != "API_SERVER_KEY" &&
+            name != "HERMES_DASHBOARD_BASIC_AUTH_USERNAME" &&
+            name != "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" &&
+            name != "HERMES_DASHBOARD_BASIC_AUTH_SECRET") {
+            print
+        }
+    }
+' "$ENV_FILE" > "$TEMP_FILE"
+
+for index in "${!REQUIRED_KEYS[@]}"; do
+    printf '%s=%s\n' "${REQUIRED_KEYS[$index]}" "${VALUES[$index]}" >> "$TEMP_FILE"
+done
+
+if cmp -s "$TEMP_FILE" "$ENV_FILE"; then
+    rm -f "$TEMP_FILE"
+    trap - EXIT
+else
+    mv -f "$TEMP_FILE" "$ENV_FILE"
+    trap - EXIT
+fi
+chmod 600 "$ENV_FILE"
+
+if [ "$ROTATE" -eq 1 ]; then
+    log "Rotated required API and dashboard credentials"
+else
+    log "Generated missing API and dashboard credentials"
+fi

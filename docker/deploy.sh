@@ -14,7 +14,7 @@
 #
 # What this script does:
 #   1. Clones JZKK720/hermes-agent (skipped if already cloned)
-#   2. Creates the data/ directory and seeds data/.env from template
+#   2. Generates required API/dashboard credentials in the gitignored data/.env
 #   3. Recreates the stack from the fork's GHCR-published image with:
 #      docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 # ============================================================================
@@ -56,21 +56,18 @@ else
     log "Already inside hermes-agent repo — skipping clone."
 fi
 
-# ── Seed data directory ───────────────────────────────────────────────────────
-mkdir -p data
+# ── Generate required local credentials ───────────────────────────────────────
+bash docker/generate-secrets.sh
 
-if [ ! -f "data/.env" ]; then
-    cp docker/hermes-env.example data/.env
-    ok "Created data/.env from template"
-    echo ""
-    warn "Review data/.env and set any API keys before starting."
-    warn "  - POSTGRES_PASSWORD: must match what you set in compose if you change it"
-    warn "  - Messaging tokens: TELEGRAM_BOT_TOKEN, DISCORD_BOT_TOKEN, etc."
-    warn "  - WeChat (weixin) does not need a token — use the QR wizard below."
-    echo ""
-else
-    log "data/.env already exists — skipping template copy."
-fi
+for key in \
+    API_SERVER_KEY \
+    HERMES_DASHBOARD_BASIC_AUTH_USERNAME \
+    HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
+    HERMES_DASHBOARD_BASIC_AUTH_SECRET; do
+    if ! grep -Eq "^${key}=.+$" data/.env; then
+        die "required credential ${key} is missing from data/.env"
+    fi
+done
 
 # ── Pin weixin base_url in data/config.yaml ─────────────────────────────────
 # A stale WEIXIN_BASE_URL in data/.env (e.g. https://ilinkai.wechat.com instead

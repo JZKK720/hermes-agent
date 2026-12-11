@@ -7,6 +7,7 @@
 #   - Uses Windows-style volume path for ~/.hermes
 #
 # Usage:
+#   bash docker/generate-secrets.sh
 #   docker compose -f docker-compose.windows.yml up -d
 # Supported voice architecture for this lane:
 # - Hermes runtime comes from the published GHCR image in this compose file.
@@ -23,10 +24,14 @@ services:
     restart: unless-stopped
     volumes:
       - ${USERPROFILE}/.hermes:/opt/data
+    env_file:
+      - path: ./data/.env
+        required: true
     environment:
       - HERMES_UID=10000
       - HERMES_GID=10000
-      - GATEWAY_ALLOW_ALL_USERS=true
+      - GATEWAY_ALLOW_ALL_USERS=false
+      - WEIXIN_ALLOW_ALL_USERS=0
     # Voice packages are baked into the image (Dockerfile uv pip install); the old startup
     # `pip show …|| pip install …` prefix was dead weight (the venv ships without `pip`).
     # Pass the subcommand directly so the s6 boot reconciler reads this container's role from
@@ -41,6 +46,9 @@ services:
       - gateway
     volumes:
       - ${USERPROFILE}/.hermes:/opt/data
+    env_file:
+      - path: ./data/.env
+        required: true
     environment:
       - HERMES_UID=10000
       - HERMES_GID=10000

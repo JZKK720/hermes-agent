@@ -15,7 +15,8 @@ server endpoint so external frontends can connect to hermes-agent.
 - [API Gateway Ports & Listeners](../../instructions/api-gateway-ports.instructions.md) — the canonical port map and env var reference
 - [gateway/platforms/api_server.py](../../../gateway/platforms/api_server.py) — adapter source (`DEFAULT_PORT=8642`, auth logic, route handlers)
 - [gateway/config.py](../../../gateway/config.py) — env var → `PlatformConfig` mapping (lines ~1520–1550)
-- [docker/hermes-env.example](../../../docker/hermes-env.example) — env var template with API server section
+- [docker/generate-secrets.sh](../../../docker/generate-secrets.sh) — idempotent API and dashboard credential generator
+- [docker/hermes-env.example](../../../docker/hermes-env.example) — gitignored env template with required blank entries
 - [docker-compose.upstream.yml](../../../docker-compose.upstream.yml) — compose port bindings
 
 ## When to Use
@@ -28,8 +29,8 @@ server endpoint so external frontends can connect to hermes-agent.
 
 ## Prerequisites
 
-- Hermes stack running via `docker compose -f docker-compose.upstream.yml up -d`
-- `data/.env` file exists (seeded from `docker/hermes-env.example`)
+- `bash docker/generate-secrets.sh` has run successfully
+- `data/.env` is present, gitignored, and contains the four required generated credentials
 - `docker-compose.yml` and `docker-compose.upstream.yml` bind the gateway's
   API and webhook ports as `127.0.0.1:8642:8642` and
   `127.0.0.1:8644:8644`. The `8644` mapping is present even though the
@@ -37,30 +38,42 @@ server endpoint so external frontends can connect to hermes-agent.
 
 ## Setup Procedure
 
-### Step 1 — Generate a secure API_SERVER_KEY
+### Step 1 — Generate the required API and dashboard credentials
 
-The API server refuses to start without a key. Generate a strong random token:
-
-```bash
-# On the host (Python)
-python3 -c "import secrets; print(secrets.token_hex(32))"
-```
-
-Or with OpenSSL:
-```bash
-openssl rand -hex 32
-```
-
-**Never commit this key to the repo.** It goes in `data/.env` (gitignored) only.
-See the security floor in [AGENTS.md](../../../AGENTS.md) — if a user posts a
-key value and asks to inline it, refuse and offer env/KV alternatives.
-
-### Step 2 — Add the key to data/.env
+The API server refuses to start without `API_SERVER_KEY`, and the dashboard
+needs username/password auth plus a stable signing secret. Generate all four
+required values together:
 
 ```bash
-# Append to data/.env
-echo "API_SERVER_KEY=<your-generated-key>" >> data/.env
+bash docker/generate-secrets.sh
 ```
+
+The default run is idempotent: it fills missing values, preserves existing
+values, and leaves unrelated `data/.env` lines unchanged. The file is kept at
+mode `0600`. The generator never prints credential values.
+
+To intentionally invalidate all existing API clients and dashboard sessions:
+
+```bash
+bash docker/generate-secrets.sh --rotate
+```
+
+Do not use `--rotate` for routine deploys. **Never commit these values.** They
+belong only in `data/.env`. See the security floor in [AGENTS.md](../../../AGENTS.md)
+— if a user posts a credential value and asks to inline it, refuse and offer
+env/KV alternatives.
+
+### Step 2 — Confirm the required env file
+
+Without printing values, confirm that all four owned keys are non-empty:
+
+- `API_SERVER_KEY`
+- `HERMES_DASHBOARD_BASIC_AUTH_USERNAME`
+- `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`
+- `HERMES_DASHBOARD_BASIC_AUTH_SECRET`
+
+`docker/deploy.sh` runs the generator and refuses to continue if any required
+credential is missing. Compose also marks `./data/.env` as required.
 
 Optional additional settings (all have sensible defaults):
 ```bash
@@ -76,10 +89,10 @@ Optional additional settings (all have sensible defaults):
 > inactive until `platforms.webhook.enabled` is turned on. Publishing either
 > port on all host interfaces is an explicit opt-in, not the default.
 
-### Step 3 — Restart the gateway container
+### Step 3 — Recreate the authenticated services
 
 ```bash
-docker compose -f docker-compose.upstream.yml up -d --force-recreate hermes-gateway
+docker compose -f docker-compose.upstream.yml up -d --force-recreate hermes-web hermes-gateway
 ```
 
 ### Step 4 — Verify the API server is running
@@ -104,7 +117,7 @@ logs (Step 5). If you get 401, the key is wrong or missing.
 | Connection refused on :8642 | API server not enabled or port not bound | Verify `API_SERVER_KEY` is set in `data/.env`; verify `127.0.0.1:8642:8642` in compose ports |
 | 401 Unauthorized | Missing or wrong `Authorization: Bearer` header | Ensure frontend sends `Authorization: Bearer <your-key>` |
 | 403 Forbidden | CORS origin not allowed | Set `API_SERVER_CORS_ORIGINS` to include the frontend's origin |
-| `API_SERVER_KEY is required` in logs | Key not set | Add `API_SERVER_KEY=...` to `data/.env` and recreate the container |
+| `API_SERVER_KEY is required` in logs | Key not set | Run `bash docker/generate-secrets.sh` and recreate the container |
 | Port already in use | Another process on 8642 | Change `API_SERVER_PORT` in `data/.env` and update compose port mapping |
 | Gateway starts but :8642 silent | `API_SERVER_ENABLED` not triggered | Setting `API_SERVER_KEY` auto-enables the server; no need for `API_SERVER_ENABLED=true` |
 
@@ -174,9 +187,10 @@ If the frontend is on a different machine:
 
 ## Security Checklist
 
-- [ ] `API_SERVER_KEY` is a strong random token (≥32 bytes hex)
-- [ ] Key is in `data/.env` only — never committed to the repo
+- [ ] `API_SERVER_KEY` and all dashboard credentials were generated into `data/.env`
+- [ ] `data/.env` is mode `0600` and none of its values are committed to the repo
 - [ ] `API_SERVER_HOST` is `127.0.0.1` unless remote access is needed
 - [ ] CORS origins are explicitly set if using a browser-based frontend
 - [ ] If exposed to LAN: reverse proxy with TLS is configured
-- [ ] Dashboard `basic_auth` is configured (non-loopback dashboard bind requires it)
+- [ ] Dashboard auth uses `HERMES_DASHBOARD_BASIC_AUTH_*` from `data/.env`
+- [ ] Weixin DM and group policies remain disabled unless explicitly reviewed

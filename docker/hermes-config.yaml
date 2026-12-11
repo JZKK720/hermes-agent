@@ -103,16 +103,11 @@ display:
 # Dashboard Auth
 # Upstream 0.17+ requires auth for non-loopback binds (--insecure is a no-op).
 # The dashboard binds 0.0.0.0 inside the container for Docker port forwarding,
-# so basic_auth is required. Change the password by generating a new hash:
-#   docker exec hermes-web python3 -c "from plugins.dashboard_auth.basic import hash_password; print(hash_password('your-password'))"
-# Then replace the password_hash below and restart hermes-web.
+# so basic_auth is required. docker/generate-secrets.sh creates the required
+# username, password, and signing secret in the gitignored data/.env; the
+# dashboard auth provider reads the HERMES_DASHBOARD_BASIC_AUTH_* variables.
 # =============================================================================
-dashboard:
-  basic_auth:
-    username: admin
-    password_hash: "scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw="
-    secret: "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c"
-    session_ttl_seconds: 86400
+dashboard: {}
 
 # =============================================================================
 # Speech-to-Text (STT) — local faster-whisper (baked into Docker image)
@@ -144,12 +139,12 @@ platforms:
   #   docker compose -f docker-compose.upstream.yml run --rm hermes-gateway \
   #       hermes gateway setup
   # Credentials are saved to ~/.hermes/weixin/accounts/<account_id>.json by the
-  # wizard — no further config needed here. Set dm_policy / group_policy below
-  # to restrict who can talk to the bot.
+  # wizard — no further config needed here. Messaging remains disabled until an
+  # operator explicitly changes and reviews both policies.
   weixin:
     enabled: true
     extra:
-      dm_policy: "open"        # "open" | "allowlist" | "disabled"
+      dm_policy: "disabled"    # "open" | "allowlist" | "disabled"
       group_policy: "disabled" # "open" | "allowlist" | "disabled"
       # Pin the iLink API base URL here so a stale WEIXIN_BASE_URL in data/.env
       # (e.g. the wrong https://ilinkai.wechat.com) cannot override it.

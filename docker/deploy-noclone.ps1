@@ -184,7 +184,7 @@ if (-not (Test-Path $envPath)) {
         Write-Warn2 'Could not download .env template — writing minimal defaults.'
         $minimalEnv = @(
             '# Minimal .env — see https://github.com/JZKK720/hermes-agent for full template',
-            'WEIXIN_ALLOW_ALL_USERS=1'
+            'WEIXIN_ALLOW_ALL_USERS=0'
         ) -join "`n"
         Set-Content -Path $envPath -Value $minimalEnv -Encoding UTF8
         Write-Ok 'Created data/.env with minimal defaults'
