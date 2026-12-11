@@ -16,10 +16,24 @@ REQUIRED_KEYS=(
 POLICY_KEYS=(
     WEIXIN_ALLOW_ALL_USERS
     GATEWAY_ALLOW_ALL_USERS
+    WEIXIN_DM_POLICY
+    WEIXIN_GROUP_POLICY
+    WEIXIN_BASE_URL
 )
 POLICY_VALUES=(
     0
     false
+    disabled
+    disabled
+    https://ilinkai.weixin.qq.com
+)
+KNOWN_PUBLIC_CREDENTIAL_VALUES=(
+    admin
+    hermes
+    3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb
+    28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216
+    28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c
+    'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
 )
 
 ROTATE=0
@@ -89,14 +103,69 @@ read_env_value() {
     ' "$ENV_FILE"
 }
 
-value_is_set() {
+env_value_count() {
+    local key="$1"
+
+    awk -v wanted="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (!separator) {
+                next
+            }
+            name = substr(line, 1, separator - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
+                count++
+            }
+        }
+        END { printf "%d", count }
+    ' "$ENV_FILE"
+}
+
+normalize_env_value() {
     local value="$1"
 
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [ "${#value}" -ge 2 ]; then
+        case "$value" in
+            \"*\") value="${value:1:${#value}-2}" ;;
+            \'*\') value="${value:1:${#value}-2}" ;;
+        esac
+    fi
+    printf '%s' "$value"
+}
+
+value_is_set() {
+    local value
+    value="$(normalize_env_value "$1")"
+
     case "$value" in
-        ""|'""'|"''") return 1 ;;
+        "") return 1 ;;
         *[![:space:]]*) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+credential_is_usable() {
+    local normalized
+    local known
+    normalized="$(normalize_env_value "$1")"
+    if ! value_is_set "$normalized"; then
+        return 1
+    fi
+    for known in "${KNOWN_PUBLIC_CREDENTIAL_VALUES[@]}"; do
+        if [ "$normalized" = "$known" ]; then
+            return 1
+        fi
+    done
+    return 0
 }
 
 policy_is_secure() {
@@ -120,11 +189,13 @@ policy_is_secure() {
         }
         {
             line = $0
+            original = line
+            sub(/\r$/, "", original)
             if (env_name(line) == wanted) {
                 separator = index(line, "=")
                 value = substr(line, separator + 1)
                 count++
-                if (value != expected) {
+                if (original != wanted "=" expected || value != expected) {
                     insecure = 1
                 }
             }
@@ -169,7 +240,9 @@ NEEDS_UPDATE=0
 for index in "${!REQUIRED_KEYS[@]}"; do
     key="${REQUIRED_KEYS[$index]}"
     existing="$(read_env_value "$key")"
-    if [ "$ROTATE" -eq 0 ] && value_is_set "$existing"; then
+    if [ "$ROTATE" -eq 0 ] &&
+        [ "$(env_value_count "$key")" -eq 1 ] &&
+        credential_is_usable "$existing"; then
         VALUES["$index"]="$existing"
     else
         VALUES["$index"]="$(generate_value "$key")"
@@ -213,7 +286,10 @@ awk '
             name != "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" &&
             name != "HERMES_DASHBOARD_BASIC_AUTH_SECRET" &&
             name != "WEIXIN_ALLOW_ALL_USERS" &&
-            name != "GATEWAY_ALLOW_ALL_USERS") {
+            name != "GATEWAY_ALLOW_ALL_USERS" &&
+            name != "WEIXIN_DM_POLICY" &&
+            name != "WEIXIN_GROUP_POLICY" &&
+            name != "WEIXIN_BASE_URL") {
             print
         }
     }

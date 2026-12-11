@@ -21,7 +21,18 @@ $RequiredKeys = @(
 $PolicyValues = [ordered]@{
     WEIXIN_ALLOW_ALL_USERS = '0'
     GATEWAY_ALLOW_ALL_USERS = 'false'
+    WEIXIN_DM_POLICY = 'disabled'
+    WEIXIN_GROUP_POLICY = 'disabled'
+    WEIXIN_BASE_URL = 'https://ilinkai.weixin.qq.com'
 }
+$KnownPublicCredentialValues = @(
+    'admin'
+    'hermes'
+    '3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c'
+    'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
+)
 
 function Write-Log {
     param([string]$Message)
@@ -54,20 +65,18 @@ function Get-EnvAssignment {
     return $null
 }
 
-function Get-EnvValue {
+function Get-EnvValues {
     param(
         [string[]]$Lines,
         [string]$Key
     )
 
-    $value = ''
     foreach ($line in $Lines) {
         $assignment = Get-EnvAssignment -Line $line
         if ($assignment -and $assignment.Name -eq $Key) {
-            $value = $assignment.Value
+            $assignment.Value
         }
     }
-    return $value
 }
 
 function Test-PolicyIsCanonical {
@@ -77,24 +86,44 @@ function Test-PolicyIsCanonical {
         [string]$Expected
     )
 
-    $values = @(
+    $assignments = @(
         foreach ($line in $Lines) {
             $assignment = Get-EnvAssignment -Line $line
             if ($assignment -and $assignment.Name -eq $Key) {
-                $assignment.Value
+                [pscustomobject]@{
+                    Line = $line
+                    Value = $assignment.Value
+                }
             }
         }
     )
-    return $values.Count -eq 1 -and $values[0] -ceq $Expected
+    return $assignments.Count -eq 1 -and
+        $assignments[0].Line -ceq "$Key=$Expected" -and
+        $assignments[0].Value -ceq $Expected
 }
 
-function Test-CredentialIsSet {
+function ConvertTo-EnvValue {
     param([string]$Value)
 
-    if ($Value -eq '""' -or $Value -eq "''") {
+    $trimmed = $Value.Trim()
+    if ($trimmed.Length -ge 2) {
+        $first = $trimmed[0]
+        $last = $trimmed[$trimmed.Length - 1]
+        if (($first -eq '"' -and $last -eq '"') -or ($first -eq "'" -and $last -eq "'")) {
+            return $trimmed.Substring(1, $trimmed.Length - 2)
+        }
+    }
+    return $trimmed
+}
+
+function Test-CredentialIsUsable {
+    param([string]$Value)
+
+    $normalized = ConvertTo-EnvValue -Value $Value
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
         return $false
     }
-    return -not [string]::IsNullOrWhiteSpace($Value)
+    return $KnownPublicCredentialValues -notcontains $normalized
 }
 
 function New-RandomHex {
@@ -147,9 +176,11 @@ $lines = [System.IO.File]::ReadAllLines($EnvFile)
 $values = @{}
 $needsUpdate = $false
 foreach ($key in $RequiredKeys) {
-    $existing = Get-EnvValue -Lines $lines -Key $key
-    if (-not $Rotate -and (Test-CredentialIsSet -Value $existing)) {
-        $values[$key] = $existing
+    $existingValues = @(Get-EnvValues -Lines $lines -Key $key)
+    if (-not $Rotate -and
+        $existingValues.Count -eq 1 -and
+        (Test-CredentialIsUsable -Value $existingValues[0])) {
+        $values[$key] = $existingValues[0]
     } else {
         $values[$key] = New-CredentialValue -Key $key
         $needsUpdate = $true

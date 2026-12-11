@@ -20,8 +20,8 @@
 
 .WHAT IT DOES
     1. Clones JZKK720/hermes-agent (skipped if already cloned)
-    2. Creates the data/ directory and seeds data/.env from template
-    3. Pins the weixin base_url in data/config.yaml (if present)
+    2. Generates and validates required local credentials
+    3. Migrates persisted deployment security state with the pinned image
     4. Recreates the stack from the fork's GHCR-published image with:
        docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 #>
@@ -33,7 +33,20 @@ $ErrorActionPreference = 'Stop'
 $RepoUrl = 'https://github.com/JZKK720/hermes-agent.git'
 $RepoDir = 'hermes-agent'
 $ComposeFile = 'docker-compose.upstream.yml'
-$EnvTemplate = 'docker/hermes-env.example'
+$RequiredCredentialKeys = @(
+    'API_SERVER_KEY',
+    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME',
+    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD',
+    'HERMES_DASHBOARD_BASIC_AUTH_SECRET'
+)
+$KnownPublicCredentialValues = @(
+    'admin'
+    'hermes'
+    '3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c'
+    'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
+)
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 function Write-Log  { param([string]$Msg) Write-Host       "[hermes] $Msg" -ForegroundColor Cyan }
@@ -45,10 +58,68 @@ function Write-Die  { param([string]$Msg) Write-Host "[hermes] ERROR: $Msg" -For
 # automatically when $PSNativeCommandUseErrorActionPreference is true; for
 # PS5.1 we check $LASTEXITCODE explicitly after each native call).
 function Invoke-Native {
-    param([scriptblock]$Block)
+    param([scriptblock]$Block, [string]$Description = 'command')
     & $Block
     if ($LASTEXITCODE -ne 0) {
-        Write-Die "Command exited with code $LASTEXITCODE"
+        Write-Die "$Description exited with code $LASTEXITCODE"
+    }
+}
+
+function Get-CurrentPowerShellExecutable {
+    $path = (Get-Process -Id $PID -ErrorAction SilentlyContinue).Path
+    if ($path) {
+        return $path
+    }
+    foreach ($candidate in @(
+        (Join-Path $PSHOME 'pwsh.exe'),
+        (Join-Path $PSHOME 'powershell.exe')
+    )) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+    Write-Die 'Could not locate the current PowerShell executable.'
+}
+
+function Get-EnvAssignment {
+    param([string]$Line)
+
+    if ($Line -match '^\s*(?:export\s+)?([^\s=]+)\s*=(.*)$') {
+        return [pscustomobject]@{
+            Name = $Matches[1].TrimEnd()
+            Value = $Matches[2]
+        }
+    }
+    return $null
+}
+
+function Assert-RequiredCredentials {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Die 'Required credential file data/.env is missing.'
+    }
+    $lines = [System.IO.File]::ReadAllLines($Path)
+    foreach ($key in $RequiredCredentialKeys) {
+        $values = @(
+            foreach ($line in $lines) {
+                $assignment = Get-EnvAssignment -Line $line
+                if ($assignment -and $assignment.Name -eq $key) {
+                    $value = $assignment.Value.Trim()
+                    if ($value.Length -ge 2 -and
+                        (($value[0] -eq '"' -and $value[$value.Length - 1] -eq '"') -or
+                         ($value[0] -eq "'" -and $value[$value.Length - 1] -eq "'"))) {
+                        $value = $value.Substring(1, $value.Length - 2)
+                    }
+                    $value
+                }
+            }
+        )
+        if ($values.Count -ne 1 -or
+            [string]::IsNullOrWhiteSpace($values[0]) -or
+            $KnownPublicCredentialValues -contains $values[0]) {
+            Write-Die "Required credential $key is missing, duplicated, or unsafe in data/.env"
+        }
     }
 }
 
@@ -89,48 +160,45 @@ if (-not (Test-Path 'docker-compose.yml')) {
     Write-Log "Already inside hermes-agent repo — skipping clone."
 }
 
-# ── Seed data directory ───────────────────────────────────────────────────────
-New-Item -ItemType Directory -Force -Path 'data' | Out-Null
-
-if (-not (Test-Path 'data/.env')) {
-    if (Test-Path $EnvTemplate) {
-        Copy-Item $EnvTemplate 'data/.env'
-        Write-Ok "Created data/.env from template"
-        Write-Host ''
-        Write-Warn2 'Review data/.env and set any API keys before starting.'
-        Write-Warn2 '  - POSTGRES_PASSWORD: must match what you set in compose if you change it'
-        Write-Warn2 '  - Messaging tokens: TELEGRAM_BOT_TOKEN, DISCORD_BOT_TOKEN, etc.'
-        Write-Warn2 '  - WeChat (weixin) does not need a token — use the QR wizard below.'
-        Write-Host ''
-    } else {
-        Write-Warn2 "Template $EnvTemplate not found — skipping data/.env seed."
-    }
-} else {
-    Write-Log 'data/.env already exists — skipping template copy.'
+# ── Generate and validate required local credentials ───────────────────────────
+$repoRoot = (Get-Location).Path
+$dataDir = Join-Path $repoRoot 'data'
+$envPath = Join-Path $dataDir '.env'
+$secretsGeneratorPath = Join-Path $repoRoot 'docker\generate-secrets.ps1'
+$migrationScriptPath = Join-Path $repoRoot 'docker\migrate-deployment-security.py'
+if (-not (Test-Path -LiteralPath $secretsGeneratorPath -PathType Leaf)) {
+    Write-Die 'Required native credential generator docker/generate-secrets.ps1 is missing.'
+}
+if (-not (Test-Path -LiteralPath $migrationScriptPath -PathType Leaf)) {
+    Write-Die 'Required persisted-state migration docker/migrate-deployment-security.py is missing.'
 }
 
-# ── Pin weixin base_url in data/config.yaml ───────────────────────────────────
-# A stale WEIXIN_BASE_URL in data/.env (e.g. https://ilinkai.wechat.com instead
-# of https://ilinkai.weixin.qq.com) causes silent "Session expired" errors.
-# The adapter resolution order is: extra.base_url -> WEIXIN_BASE_URL env -> constant.
-# Pinning it in config.yaml wins over any stale env var.
-if (Test-Path 'data/config.yaml') {
-    $configContent = Get-Content 'data/config.yaml' -Raw -ErrorAction SilentlyContinue
-    if ($configContent -and ($configContent -notmatch 'ilinkai\.weixin\.qq\.com')) {
-        Write-Log 'Pinning weixin base_url in data/config.yaml ...'
-        $pyCode = @"
-import yaml
-with open('/opt/data/config.yaml') as f:
-    cfg = yaml.safe_load(f)
-wx = cfg.setdefault('platforms', {}).setdefault('weixin', {})
-wx.setdefault('extra', {})['base_url'] = 'https://ilinkai.weixin.qq.com'
-with open('/opt/data/config.yaml', 'w') as f:
-    yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True)
-print('weixin base_url pinned')
-"@
-        Invoke-Native { docker compose -f $ComposeFile run --rm --no-deps --entrypoint '' hermes-gateway python3 -c $pyCode }
+Write-Log 'Generating required deployment credentials ...'
+$powerShellExecutable = Get-CurrentPowerShellExecutable
+Invoke-Native {
+    & $powerShellExecutable -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File $secretsGeneratorPath
+} -Description 'credential generation'
+Assert-RequiredCredentials -Path $envPath
+
+# ── Migrate persisted deployment security state ──────────────────────────────
+Write-Log 'Validating and migrating persisted deployment security state ...'
+$migrationScript = (Resolve-Path -LiteralPath $migrationScriptPath).Path
+$migrationVolume = "${migrationScript}:/opt/migrate-deployment-security.py:ro"
+$hadForkImageOverride = Test-Path Env:HERMES_FORK_IMAGE
+$forkImageOverride = $env:HERMES_FORK_IMAGE
+$env:HERMES_FORK_IMAGE = ''
+try {
+    Invoke-Native {
+        docker compose -f $ComposeFile run --rm --no-deps --no-TTY `
+            --entrypoint= --volume $migrationVolume hermes-gateway `
+            python3 /opt/migrate-deployment-security.py --data-dir /opt/data
+    } -Description 'persisted security migration'
+} finally {
+    if ($hadForkImageOverride) {
+        $env:HERMES_FORK_IMAGE = $forkImageOverride
     } else {
-        Write-Log 'weixin base_url already pinned in data/config.yaml — skipping.'
+        Remove-Item Env:HERMES_FORK_IMAGE -ErrorAction SilentlyContinue
     }
 }
 

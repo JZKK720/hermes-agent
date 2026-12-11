@@ -5,8 +5,8 @@
 .DESCRIPTION
     Installs the Hermes stack on a fresh Windows machine WITHOUT cloning the
     full repository. Downloads the current Compose, config, env template, and
-    native PowerShell credential generator, then pulls and recreates the stack
-    from the fork's published GHCR image.
+    deployment security scripts, then pulls and recreates the stack from the
+    fork's published GHCR image.
 
 .USAGE
     Fresh machine (one command, no repo needed):
@@ -34,6 +34,9 @@
 .PARAMETER Force
     Overwrite an existing install directory if it already has a compose file.
 
+.PARAMETER MigrationScriptUrl
+    Override the raw URL for docker/migrate-deployment-security.py.
+
 .EXAMPLE
     # Default install
     irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1 | iex
@@ -56,6 +59,7 @@ param(
     [string]$ConfigFile = 'docker/hermes-config.yaml',
     [string]$EnvTemplateUrl = '',
     [string]$SecretsGeneratorUrl = '',
+    [string]$MigrationScriptUrl = '',
     [switch]$Force
 )
 
@@ -64,11 +68,20 @@ $ErrorActionPreference = 'Stop'
 $RepoRawUrl = $RepoRawUrl.TrimEnd('/')
 if (-not $EnvTemplateUrl) { $EnvTemplateUrl = "$RepoRawUrl/docker/hermes-env.example" }
 if (-not $SecretsGeneratorUrl) { $SecretsGeneratorUrl = "$RepoRawUrl/docker/generate-secrets.ps1" }
+if (-not $MigrationScriptUrl) { $MigrationScriptUrl = "$RepoRawUrl/docker/migrate-deployment-security.py" }
 $RequiredCredentialKeys = @(
     'API_SERVER_KEY',
     'HERMES_DASHBOARD_BASIC_AUTH_USERNAME',
     'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD',
     'HERMES_DASHBOARD_BASIC_AUTH_SECRET'
+)
+$KnownPublicCredentialValues = @(
+    'admin'
+    'hermes'
+    '3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216'
+    '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c'
+    'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
 )
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -94,29 +107,54 @@ function Save-FileFromUrl {
     }
 }
 
-function Get-EnvValue {
+function Get-CurrentPowerShellExecutable {
+    $path = (Get-Process -Id $PID -ErrorAction SilentlyContinue).Path
+    if ($path) {
+        return $path
+    }
+    foreach ($candidate in @(
+        (Join-Path $PSHOME 'pwsh.exe'),
+        (Join-Path $PSHOME 'powershell.exe')
+    )) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+    Write-Die 'Could not locate the current PowerShell executable.'
+}
+
+function Get-EnvValues {
     param(
         [string]$Path,
         [string]$Key
     )
 
-    $value = ''
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*(?:export\s+)?([^\s=]+)\s*=(.*)$' -and
             $Matches[1].TrimEnd() -ceq $Key) {
-            $value = $Matches[2]
+            $value = $Matches[2].Trim()
+            if ($value.Length -ge 2 -and
+                (($value[0] -eq '"' -and $value[$value.Length - 1] -eq '"') -or
+                 ($value[0] -eq "'" -and $value[$value.Length - 1] -eq "'"))) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+            $value
         }
     }
-    return $value
 }
 
 function Assert-RequiredCredentials {
     param([string]$Path)
 
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Die 'Required credential file data/.env is missing.'
+    }
     foreach ($key in $RequiredCredentialKeys) {
-        $value = Get-EnvValue -Path $Path -Key $key
-        if ([string]::IsNullOrWhiteSpace($value) -or $value -eq '""' -or $value -eq "''") {
-            Write-Die "Required credential $key is missing from data/.env"
+        $values = @(Get-EnvValues -Path $Path -Key $key)
+        if ($values.Count -ne 1 -or
+            [string]::IsNullOrWhiteSpace($values[0]) -or
+            $KnownPublicCredentialValues -contains $values[0]) {
+            Write-Die "Required credential $key is missing, duplicated, or unsafe in data/.env"
         }
     }
 }
@@ -161,7 +199,7 @@ $dataDir = Join-Path $InstallDirFull 'data'
 $envPath = Join-Path $dataDir '.env'
 $envTemplatePath = Join-Path $dockerDir 'hermes-env.example'
 $secretsGeneratorPath = Join-Path $dockerDir 'generate-secrets.ps1'
-$persistedConfigPath = Join-Path $dataDir 'config.yaml'
+$migrationScriptPath = Join-Path $dockerDir 'migrate-deployment-security.py'
 $existingInstall = Test-Path -LiteralPath $composePath
 
 if ($existingInstall -and -not $Force) {
@@ -206,99 +244,41 @@ Save-FileFromUrl -Url $EnvTemplateUrl -OutPath $envTemplatePath
 Write-Log 'Downloading docker/generate-secrets.ps1 ...'
 Save-FileFromUrl -Url $SecretsGeneratorUrl -OutPath $secretsGeneratorPath
 
+Write-Log 'Downloading docker/migrate-deployment-security.py ...'
+Save-FileFromUrl -Url $MigrationScriptUrl -OutPath $migrationScriptPath
+
 # ── Generate and validate required local credentials ───────────────────────────
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 Write-Log 'Generating required deployment credentials ...'
-& $secretsGeneratorPath
+$powerShellExecutable = Get-CurrentPowerShellExecutable
+Invoke-Native {
+    & $powerShellExecutable -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File $secretsGeneratorPath
+} -Description 'credential generation'
 Assert-RequiredCredentials -Path $envPath
-
-# ── Migrate persisted security policy ──────────────────────────────────────────
-$persistedMigration = @'
-import os
-from pathlib import Path
-
-import yaml
-
-path = Path("/opt/data/config.yaml")
-with path.open(encoding="utf-8") as stream:
-    loaded = yaml.safe_load(stream)
-if loaded is None:
-    cfg = {}
-elif isinstance(loaded, dict):
-    cfg = loaded
-else:
-    raise TypeError("data/config.yaml must contain a mapping")
-
-changed = False
-
-def required_mapping(parent, key, label):
-    global changed
-    if key not in parent:
-        parent[key] = {}
-        changed = True
-    value = parent[key]
-    if not isinstance(value, dict):
-        raise TypeError(f"{label} must contain a mapping")
-    return value
-
-platforms = required_mapping(cfg, "platforms", "platforms")
-weixin = required_mapping(platforms, "weixin", "platforms.weixin")
-extra = required_mapping(weixin, "extra", "platforms.weixin.extra")
-desired_extra = {
-    "dm_policy": "disabled",
-    "group_policy": "disabled",
-    "base_url": "https://ilinkai.weixin.qq.com",
-}
-for key, value in desired_extra.items():
-    if extra.get(key) != value:
-        extra[key] = value
-        changed = True
-
-if "dashboard" in cfg:
-    dashboard = cfg["dashboard"]
-    if not isinstance(dashboard, dict):
-        raise TypeError("dashboard must contain a mapping")
-    if "basic_auth" in dashboard:
-        basic_auth = dashboard["basic_auth"]
-        if not isinstance(basic_auth, dict):
-            raise TypeError("dashboard.basic_auth must contain a mapping")
-        for key in ("username", "password", "password_hash", "secret"):
-            if key in basic_auth:
-                del basic_auth[key]
-                changed = True
-        if not basic_auth:
-            del dashboard["basic_auth"]
-            changed = True
-
-if changed:
-    temporary = path.with_name(f".{path.name}.migrating")
-    try:
-        with temporary.open("w", encoding="utf-8") as stream:
-            yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True)
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-    print("persisted config migrated")
-else:
-    print("persisted config already secure")
-'@
-$persistedMigrationBytes = [System.Text.Encoding]::UTF8.GetBytes($persistedMigration)
-$persistedMigrationEncoded = [System.Convert]::ToBase64String($persistedMigrationBytes)
-$persistedMigrationCommand = "import base64;exec(base64.b64decode('$persistedMigrationEncoded'))"
 
 # ── Migrate, then pull and recreate ───────────────────────────────────────────
 Push-Location $InstallDirFull
 try {
-    if (Test-Path -LiteralPath $persistedConfigPath) {
-        Write-Log 'Migrating persisted security policy in data/config.yaml ...'
-        Assert-RequiredCredentials -Path $envPath
+    Write-Log 'Validating and migrating persisted deployment security state ...'
+    Assert-RequiredCredentials -Path $envPath
+    $migrationScript = (Resolve-Path -LiteralPath $migrationScriptPath).Path
+    $migrationVolume = "${migrationScript}:/opt/migrate-deployment-security.py:ro"
+    $hadForkImageOverride = Test-Path Env:HERMES_FORK_IMAGE
+    $forkImageOverride = $env:HERMES_FORK_IMAGE
+    $env:HERMES_FORK_IMAGE = ''
+    try {
         Invoke-Native {
             docker compose -f $ComposeFile run --rm --no-deps --no-TTY `
-                --entrypoint= hermes-gateway python3 -c $persistedMigrationCommand
-        } -Description 'persisted config migration'
-    } else {
-        Write-Log 'No persisted data/config.yaml found — first-run bootstrap will create it.'
+                --entrypoint= --volume $migrationVolume hermes-gateway `
+                python3 /opt/migrate-deployment-security.py --data-dir /opt/data
+        } -Description 'persisted security migration'
+    } finally {
+        if ($hadForkImageOverride) {
+            $env:HERMES_FORK_IMAGE = $forkImageOverride
+        } else {
+            Remove-Item Env:HERMES_FORK_IMAGE -ErrorAction SilentlyContinue
+        }
     }
 
     Assert-RequiredCredentials -Path $envPath

@@ -15,7 +15,8 @@
 # What this script does:
 #   1. Clones JZKK720/hermes-agent (skipped if already cloned)
 #   2. Generates required API/dashboard credentials in the gitignored data/.env
-#   3. Recreates the stack from the fork's GHCR-published image with:
+#   3. Validates and migrates persisted deployment security state
+#   4. Recreates the stack from the fork's GHCR-published image with:
 #      docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 # ============================================================================
 
@@ -29,6 +30,14 @@ CYAN='\033[0;36m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
+KNOWN_PUBLIC_CREDENTIAL_VALUES=(
+    admin
+    hermes
+    3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb
+    28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216
+    28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c
+    'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
+)
 
 log()  { echo -e "${CYAN}[hermes]${NC} $*"; }
 ok()   { echo -e "${GREEN}[hermes]${NC} $*"; }
@@ -59,11 +68,60 @@ read_env_value() {
 }
 
 value_is_set() {
-    case "$1" in
-        ""|'""'|"''") return 1 ;;
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [ "${#value}" -ge 2 ]; then
+        case "$value" in
+            \"*\") value="${value:1:${#value}-2}" ;;
+            \'*\') value="${value:1:${#value}-2}" ;;
+        esac
+    fi
+    case "$value" in
+        "") return 1 ;;
         *[![:space:]]*) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+credential_is_safe() {
+    local key="$1"
+    local value="$2"
+    local normalized="$value"
+    local known
+    local count
+
+    normalized="${normalized#"${normalized%%[![:space:]]*}"}"
+    normalized="${normalized%"${normalized##*[![:space:]]}"}"
+    if [ "${#normalized}" -ge 2 ]; then
+        case "$normalized" in
+            \"*\") normalized="${normalized:1:${#normalized}-2}" ;;
+            \'*\') normalized="${normalized:1:${#normalized}-2}" ;;
+        esac
+    fi
+    count="$(awk -v wanted="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            sub(/^export[[:space:]]+/, "", line)
+            separator = index(line, "=")
+            if (!separator) {
+                next
+            }
+            name = substr(line, 1, separator - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
+                matches++
+            }
+        }
+        END { printf "%d", matches }
+    ' data/.env)"
+    [ "$count" -eq 1 ] && value_is_set "$normalized" || return 1
+    for known in "${KNOWN_PUBLIC_CREDENTIAL_VALUES[@]}"; do
+        [ "$normalized" = "$known" ] && return 1
+    done
+    return 0
 }
 
 # ── Preflight checks ──────────────────────────────────────────────────────────
@@ -95,86 +153,23 @@ for key in \
     HERMES_DASHBOARD_BASIC_AUTH_USERNAME \
     HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
     HERMES_DASHBOARD_BASIC_AUTH_SECRET; do
-    if ! value_is_set "$(read_env_value "$key")"; then
-        die "required credential ${key} is missing from data/.env"
+    if ! credential_is_safe "$key" "$(read_env_value "$key")"; then
+        die "required credential ${key} is missing, duplicated, or unsafe in data/.env"
     fi
 done
 
-# ── Migrate persisted deployment security policy ──────────────────────────────
-if [ -f "data/config.yaml" ]; then
-    log "Migrating persisted security policy in data/config.yaml ..."
-    docker compose -f docker-compose.upstream.yml run --rm --no-deps --no-TTY \
-        --entrypoint "" hermes-gateway python3 -c '
-import os
-from pathlib import Path
-
-import yaml
-
-path = Path("/opt/data/config.yaml")
-with path.open(encoding="utf-8") as stream:
-    loaded = yaml.safe_load(stream)
-if loaded is None:
-    cfg = {}
-elif isinstance(loaded, dict):
-    cfg = loaded
-else:
-    raise TypeError("data/config.yaml must contain a mapping")
-
-changed = False
-
-def required_mapping(parent, key, label):
-    global changed
-    if key not in parent:
-        parent[key] = {}
-        changed = True
-    value = parent[key]
-    if not isinstance(value, dict):
-        raise TypeError(f"{label} must contain a mapping")
-    return value
-
-platforms = required_mapping(cfg, "platforms", "platforms")
-weixin = required_mapping(platforms, "weixin", "platforms.weixin")
-extra = required_mapping(weixin, "extra", "platforms.weixin.extra")
-desired_extra = {
-    "dm_policy": "disabled",
-    "group_policy": "disabled",
-    "base_url": "https://ilinkai.weixin.qq.com",
-}
-for key, value in desired_extra.items():
-    if extra.get(key) != value:
-        extra[key] = value
-        changed = True
-
-if "dashboard" in cfg:
-    dashboard = cfg["dashboard"]
-    if not isinstance(dashboard, dict):
-        raise TypeError("dashboard must contain a mapping")
-    if "basic_auth" in dashboard:
-        basic_auth = dashboard["basic_auth"]
-        if not isinstance(basic_auth, dict):
-            raise TypeError("dashboard.basic_auth must contain a mapping")
-        for key in ("username", "password", "password_hash", "secret"):
-            if key in basic_auth:
-                del basic_auth[key]
-                changed = True
-        if not basic_auth:
-            del dashboard["basic_auth"]
-            changed = True
-
-if changed:
-    temporary = path.with_name(f".{path.name}.migrating")
-    try:
-        with temporary.open("w", encoding="utf-8") as stream:
-            yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True)
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-    print("persisted config migrated")
-else:
-    print("persisted config already secure")
-'
+# ── Migrate persisted deployment security state ──────────────────────────────
+MIGRATION_SCRIPT="$(pwd -P)/docker/migrate-deployment-security.py"
+if command -v cygpath >/dev/null 2>&1; then
+    MIGRATION_SCRIPT="$(cygpath -m "$MIGRATION_SCRIPT")"
 fi
+[ -f "$MIGRATION_SCRIPT" ] ||
+    die "missing persisted-state migration script: docker/migrate-deployment-security.py"
+log "Validating and migrating persisted deployment security state ..."
+HERMES_FORK_IMAGE= docker compose -f docker-compose.upstream.yml run --rm --no-deps --no-TTY \
+    --entrypoint "" \
+    --volume "$MIGRATION_SCRIPT:/opt/migrate-deployment-security.py:ro" \
+    hermes-gateway python3 /opt/migrate-deployment-security.py --data-dir /opt/data
 
 # ── Pull + recreate ───────────────────────────────────────────────────────────
 log "Refreshing the fork's GHCR-published Hermes image and recreating services..."

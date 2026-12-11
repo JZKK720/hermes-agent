@@ -1,0 +1,483 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATION = ROOT / "docker" / "migrate-deployment-security.py"
+CANONICAL_URL = "https://ilinkai.weixin.qq.com"
+POLICY_VALUES = {
+    "WEIXIN_ALLOW_ALL_USERS": "0",
+    "GATEWAY_ALLOW_ALL_USERS": "false",
+    "WEIXIN_DM_POLICY": "disabled",
+    "WEIXIN_GROUP_POLICY": "disabled",
+    "WEIXIN_BASE_URL": CANONICAL_URL,
+}
+REQUIRED_CREDENTIALS = {
+    "API_SERVER_KEY": "generated-api-key",
+    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "generated-user",
+    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": "generated-password",
+    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": "generated-secret",
+}
+KNOWN_LEGACY_VALUES = (
+    (
+        "API_SERVER_KEY",
+        "3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb",
+    ),
+    (
+        "API_SERVER_KEY",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216",
+    ),
+    ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "admin"),
+    ("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "hermes"),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c",
+    ),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+        "scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw=",
+    ),
+)
+
+
+def _env_assignments(path: Path) -> dict[str, list[str]]:
+    values: dict[str, list[str]] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        if separator:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1]
+            values.setdefault(key.strip(), []).append(value)
+    return values
+
+
+def _write_valid_env(data_dir: Path) -> Path:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / ".env"
+    lines = [
+        *(f"{key}={value}" for key, value in REQUIRED_CREDENTIALS.items()),
+        *(f"{key}={value}" for key, value in POLICY_VALUES.items()),
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _run_migration(data_dir: Path) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment.pop("PYTHONWARNINGS", None)
+    return subprocess.run(
+        [sys.executable, str(MIGRATION), "--data-dir", str(data_dir)],
+        cwd=ROOT,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _yaml_load(path: Path):
+    yaml = YAML(typ="safe")
+    return yaml.load(path.read_text(encoding="utf-8"))
+
+
+def _migration_module():
+    spec = importlib.util.spec_from_file_location(
+        "migrate_deployment_security", MIGRATION
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _weixin_shapes(config: dict) -> Iterator[tuple[str, dict]]:
+    yield "platforms.weixin", config["platforms"]["weixin"]
+    yield "gateway.platforms.weixin", config["gateway"]["platforms"]["weixin"]
+    yield "gateway.weixin", config["gateway"]["weixin"]
+    yield "weixin", config["weixin"]
+
+
+def test_migration_owns_exact_env_policy_and_preserves_unrelated_lines(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    original_lines = [
+        "# retained comment",
+        " export WEIXIN_ALLOW_ALL_USERS = true",
+        "UNRELATED_SETTING=keep-exactly",
+        " export API_SERVER_KEY = generated-api-key",
+        'HERMES_DASHBOARD_BASIC_AUTH_USERNAME="generated-user"',
+        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=generated-password",
+        "HERMES_DASHBOARD_BASIC_AUTH_SECRET=generated-secret",
+        "WEIXIN_DM_POLICY=open",
+        "WEIXIN_GROUP_POLICY=allowlist",
+        "WEIXIN_BASE_URL=http://127.0.0.1:8000",
+        "GATEWAY_ALLOW_ALL_USERS=1",
+        "WEIXIN_ALLOW_ALL_USERS=1",
+        "TRAILING_SETTING=still-here",
+    ]
+    env_file.write_bytes(("\r\n".join(original_lines) + "\r\n").encode())
+
+    first = _run_migration(data_dir)
+    assert first.returncode == 0, first.stderr
+
+    values = _env_assignments(env_file)
+    for key, value in POLICY_VALUES.items():
+        assert values[key] == [value]
+    for key, value in REQUIRED_CREDENTIALS.items():
+        assert values[key] == [value]
+    retained = [
+        line
+        for line in env_file.read_text(encoding="utf-8").splitlines()
+        if line.split("=", 1)[0].strip().removeprefix("export ").strip()
+        not in (*POLICY_VALUES, *REQUIRED_CREDENTIALS)
+    ]
+    assert retained == [
+        "# retained comment",
+        "UNRELATED_SETTING=keep-exactly",
+        "TRAILING_SETTING=still-here",
+    ]
+    migrated = env_file.read_bytes()
+    assert all(value not in (first.stdout + first.stderr) for value in REQUIRED_CREDENTIALS.values())
+
+    second = _run_migration(data_dir)
+    assert second.returncode == 0, second.stderr
+    assert env_file.read_bytes() == migrated
+
+
+@pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_VALUES)
+def test_migration_rejects_known_public_credentials_without_partial_write(
+    tmp_path: Path,
+    key: str,
+    legacy_value: str,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    assignments = env_file.read_text(encoding="utf-8").splitlines()
+    env_file.write_text(
+        "\n".join(
+            f'{item_key}="{legacy_value}"' if item_key == key else line
+            for line in assignments
+            for item_key in [line.partition("=")[0]]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8")
+        .replace("WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"),
+        encoding="utf-8",
+    )
+    before = env_file.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert env_file.read_bytes() == before
+    assert legacy_value not in (result.stdout + result.stderr)
+
+
+def test_migration_secures_every_weixin_shape_and_dashboard_alias(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    config_path = data_dir / "config.yaml"
+    config_path.write_text(
+        """# retained YAML comment
+allow_all_users: true
+unrelated:
+  nested: [one, two]
+dashboard:
+  basic_auth:
+    username: public-admin
+    password: public-password
+    password_hash: public-hash
+    secret: public-secret
+    session_ttl_seconds: 1234
+  retained_dashboard: yes
+platforms:
+  weixin:
+    enabled: true
+    dm_policy: open
+    group_policy: allowlist
+    base_url: http://127.0.0.1:1
+    extra:
+      dm_policy: pairing
+      group_policy: open
+      base_url: http://169.254.169.254/latest
+      retained_extra: keep-platforms
+    retained_platform: keep-platforms
+gateway:
+  allow_all_users: "true"
+  retained_gateway: keep-gateway
+  dashboard:
+    basic_auth:
+      username: nested-admin
+      secret: nested-secret
+      retained_auth: keep-nested-auth
+  platforms:
+    weixin:
+      dm_policy: open
+      extra:
+        dm_policy: allowlist
+        group_policy: open
+        base_url: http://localhost
+        retained_extra: keep-gateway-platforms
+  weixin:
+    group_policy: open
+    extra:
+      base_url: http://10.0.0.1
+      dm_policy: pairing
+      group_policy: allowlist
+      retained_extra: keep-gateway-weixin
+weixin:
+  base_url: https://untrusted.example
+  extra:
+    dm_policy: open
+    group_policy: open
+    base_url: https://ilinkai.wechat.com
+    retained_extra: keep-top-weixin
+""",
+        encoding="utf-8",
+    )
+    output_before = env_file.read_text(encoding="utf-8")
+
+    first = _run_migration(data_dir)
+    assert first.returncode == 0, first.stderr
+    assert env_file.read_text(encoding="utf-8") == output_before
+
+    config_text = config_path.read_text(encoding="utf-8")
+    assert "# retained YAML comment" in config_text
+    config = _yaml_load(config_path)
+    assert config["allow_all_users"] is False
+    assert config["gateway"]["allow_all_users"] is False
+    assert config["unrelated"] == {"nested": ["one", "two"]}
+
+    for label, shape in _weixin_shapes(config):
+        assert shape["extra"]["dm_policy"] == "disabled", label
+        assert shape["extra"]["group_policy"] == "disabled", label
+        assert shape["extra"]["base_url"] == CANONICAL_URL, label
+        for direct_key, expected in (
+            ("dm_policy", "disabled"),
+            ("group_policy", "disabled"),
+            ("base_url", CANONICAL_URL),
+        ):
+            if direct_key in shape:
+                assert shape[direct_key] == expected, f"{label}.{direct_key}"
+    assert config["platforms"]["weixin"]["extra"]["retained_extra"] == "keep-platforms"
+    assert config["platforms"]["weixin"]["retained_platform"] == "keep-platforms"
+    assert config["gateway"]["retained_gateway"] == "keep-gateway"
+    assert (
+        config["gateway"]["platforms"]["weixin"]["extra"]["retained_extra"]
+        == "keep-gateway-platforms"
+    )
+    assert (
+        config["gateway"]["weixin"]["extra"]["retained_extra"]
+        == "keep-gateway-weixin"
+    )
+    assert config["weixin"]["extra"]["retained_extra"] == "keep-top-weixin"
+
+    for dashboard in (config["dashboard"], config["gateway"]["dashboard"]):
+        basic_auth = dashboard["basic_auth"]
+        assert not {"username", "password", "password_hash", "secret"} & set(basic_auth)
+        assert basic_auth
+    assert config["dashboard"]["basic_auth"]["session_ttl_seconds"] == 1234
+    assert config["gateway"]["dashboard"]["basic_auth"]["retained_auth"] == "keep-nested-auth"
+
+    migrated = config_path.read_bytes()
+    second = _run_migration(data_dir)
+    assert second.returncode == 0, second.stderr
+    assert config_path.read_bytes() == migrated
+
+
+@pytest.mark.parametrize(
+    "shape_path",
+    (
+        ("platforms", "weixin"),
+        ("gateway", "platforms", "weixin"),
+        ("gateway", "weixin"),
+        ("weixin",),
+    ),
+)
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "http://localhost",
+        "http://127.0.0.1:9000",
+        "http://169.254.169.254/latest",
+        "https://attacker.example/api",
+        "https://ilinkai.wechat.com/",
+    ),
+)
+def test_migration_canonicalizes_every_ssrf_alias(
+    tmp_path: Path,
+    shape_path: tuple[str, ...],
+    base_url: str,
+) -> None:
+    data_dir = tmp_path / "data"
+    _write_valid_env(data_dir)
+    config: dict = {}
+    parent = config
+    for part in shape_path[:-1]:
+        parent = parent.setdefault(part, {})
+    parent[shape_path[-1]] = {
+        "dm_policy": "open",
+        "group_policy": "allowlist",
+        "base_url": base_url,
+        "extra": {
+            "dm_policy": "open",
+            "group_policy": "open",
+            "base_url": base_url,
+            "retained": True,
+        },
+    }
+    yaml = YAML()
+    config_path = data_dir / "config.yaml"
+    with config_path.open("w", encoding="utf-8") as stream:
+        yaml.dump(config, stream)
+
+    result = _run_migration(data_dir)
+    assert result.returncode == 0, result.stderr
+
+    migrated = _yaml_load(config_path)
+    shape = migrated
+    for part in shape_path:
+        shape = shape[part]
+    assert shape["dm_policy"] == "disabled"
+    assert shape["group_policy"] == "disabled"
+    assert shape["base_url"] == CANONICAL_URL
+    assert shape["extra"] == {
+        "dm_policy": "disabled",
+        "group_policy": "disabled",
+        "base_url": CANONICAL_URL,
+        "retained": True,
+    }
+
+
+def test_migration_rejects_invalid_yaml_before_writing_either_file(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8")
+        .replace("WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"),
+        encoding="utf-8",
+    )
+    config_path = data_dir / "config.yaml"
+    config_path.write_text(
+        "platforms:\n  weixin: scalar-is-invalid\n",
+        encoding="utf-8",
+    )
+    env_before = env_file.read_bytes()
+    config_before = config_path.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert env_file.read_bytes() == env_before
+    assert config_path.read_bytes() == config_before
+
+
+def test_migration_rejects_duplicate_generated_credential(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8")
+        + "API_SERVER_KEY=second-generated-key\n",
+        encoding="utf-8",
+    )
+    before = env_file.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert env_file.read_bytes() == before
+    assert "generated credential" in result.stderr
+
+
+def test_migration_rolls_back_both_files_if_atomic_commit_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0",
+            "WEIXIN_ALLOW_ALL_USERS=1",
+        ),
+        encoding="utf-8",
+    )
+    config_path = data_dir / "config.yaml"
+    config_path.write_text(
+        "weixin:\n  extra:\n    dm_policy: open\n",
+        encoding="utf-8",
+    )
+    env_before = env_file.read_bytes()
+    config_before = config_path.read_bytes()
+    migration = _migration_module()
+    real_replace = migration.os.replace
+    replace_count = 0
+
+    def fail_second_replace(source, destination):
+        nonlocal replace_count
+        replace_count += 1
+        if replace_count == 2:
+            raise OSError("simulated second-file failure")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(migration.os, "replace", fail_second_replace)
+
+    with pytest.raises(migration.MigrationError):
+        migration.migrate(data_dir)
+
+    assert replace_count >= 3
+    assert env_file.read_bytes() == env_before
+    assert config_path.read_bytes() == config_before
+    assert not list(data_dir.glob(".*.migration.*"))
+
+
+def test_migration_rejects_missing_credentials_before_writing_config(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    env_file.write_text(
+        "API_SERVER_KEY=\nUNRELATED=keep\n",
+        encoding="utf-8",
+    )
+    config_path = data_dir / "config.yaml"
+    config_path.write_text(
+        "weixin:\n  extra:\n    dm_policy: open\n",
+        encoding="utf-8",
+    )
+    env_before = env_file.read_bytes()
+    config_before = config_path.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert env_file.read_bytes() == env_before
+    assert config_path.read_bytes() == config_before
+    assert "generated credential" in result.stderr

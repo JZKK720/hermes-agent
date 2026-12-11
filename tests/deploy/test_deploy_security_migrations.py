@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,33 @@ REQUIRED_CREDENTIALS = (
     "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
     "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
     "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+)
+OWNED_POLICY = {
+    "WEIXIN_ALLOW_ALL_USERS": "0",
+    "GATEWAY_ALLOW_ALL_USERS": "false",
+    "WEIXIN_DM_POLICY": "disabled",
+    "WEIXIN_GROUP_POLICY": "disabled",
+    "WEIXIN_BASE_URL": "https://ilinkai.weixin.qq.com",
+}
+KNOWN_LEGACY_CREDENTIALS = (
+    (
+        "API_SERVER_KEY",
+        "3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb",
+    ),
+    (
+        "API_SERVER_KEY",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216",
+    ),
+    ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "admin"),
+    ("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "hermes"),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c",
+    ),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+        "scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw=",
+    ),
 )
 
 
@@ -91,6 +119,9 @@ def _write_credential_env(path: Path) -> None:
                     for index, key in enumerate(REQUIRED_CREDENTIALS)
                 ),
                 "GATEWAY_ALLOW_ALL_USERS=true",
+                "WEIXIN_DM_POLICY=open",
+                "WEIXIN_GROUP_POLICY=allowlist",
+                "WEIXIN_BASE_URL=https://ilinkai.wechat.com",
                 "TRAILING_SETTING=still-here",
                 "",
             ]
@@ -112,13 +143,13 @@ def test_shell_generator_migrates_allow_all_policy_idempotently(
     assert first.returncode == 0, first.stderr
 
     values = _env_values(env_file)
-    assert values["WEIXIN_ALLOW_ALL_USERS"] == "0"
-    assert values["GATEWAY_ALLOW_ALL_USERS"] == "false"
+    for key, value in OWNED_POLICY.items():
+        assert values[key] == value
     assert all(values[key] == before_credentials[key] for key in REQUIRED_CREDENTIALS)
     assert [
         line
         for line in env_file.read_text(encoding="utf-8").splitlines()
-        if not line.startswith(("WEIXIN_ALLOW_ALL_USERS=", "GATEWAY_ALLOW_ALL_USERS="))
+        if not any(line.startswith(f"{key}=") for key in OWNED_POLICY)
         and not any(line.startswith(f"{key}=") for key in REQUIRED_CREDENTIALS)
     ] == [
         "# retained comment",
@@ -145,8 +176,8 @@ def test_shell_generator_rotate_changes_only_four_credentials(
     assert result.returncode == 0, result.stderr
 
     values = _env_values(env_file)
-    assert values["WEIXIN_ALLOW_ALL_USERS"] == "0"
-    assert values["GATEWAY_ALLOW_ALL_USERS"] == "false"
+    for key, value in OWNED_POLICY.items():
+        assert values[key] == value
     assert all(values[key] and values[key] != old_values[key] for key in REQUIRED_CREDENTIALS)
     output = result.stdout + result.stderr
     assert not any(value in output for value in values.values() if value)
@@ -188,8 +219,8 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
     )
     assert first.returncode == 0, first.stderr
     migrated_values = _env_values(env_file)
-    assert migrated_values["WEIXIN_ALLOW_ALL_USERS"] == "0"
-    assert migrated_values["GATEWAY_ALLOW_ALL_USERS"] == "false"
+    for key, value in OWNED_POLICY.items():
+        assert migrated_values[key] == value
     assert env_file.read_text(encoding="utf-8").count("UNRELATED_SETTING=keep-exactly") == 1
 
     migrated_bytes = env_file.read_bytes()
@@ -212,13 +243,77 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
     )
     assert rotated.returncode == 0, rotated.stderr
     rotated_values = _env_values(env_file)
-    assert rotated_values["WEIXIN_ALLOW_ALL_USERS"] == "0"
-    assert rotated_values["GATEWAY_ALLOW_ALL_USERS"] == "false"
+    for key, value in OWNED_POLICY.items():
+        assert rotated_values[key] == value
     assert all(
         rotated_values[key] != migrated_values[key] for key in REQUIRED_CREDENTIALS
     )
     output = first.stdout + first.stderr + second.stdout + second.stderr + rotated.stdout + rotated.stderr
     assert not any(rotated_values[key] in output for key in REQUIRED_CREDENTIALS)
+
+
+@pytest.mark.platforms("windows")
+@pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_CREDENTIALS)
+def test_powershell_generator_rotates_known_legacy_credentials(
+    tmp_path: Path,
+    key: str,
+    legacy_value: str,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(
+        ROOT / "docker" / "generate-secrets.ps1",
+        docker_dir / "generate-secrets.ps1",
+    )
+    shutil.copy2(
+        ROOT / "docker" / "hermes-env.example",
+        docker_dir / "hermes-env.example",
+    )
+    data_dir = repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    credential_lines = [
+        (
+            f"{credential}='{legacy_value}'"
+            if credential == key
+            else f"{credential}=generated-{index}"
+        )
+        for index, credential in enumerate(REQUIRED_CREDENTIALS)
+    ]
+    env_file.write_text(
+        "\n".join(
+            [
+                *credential_lines,
+                *(f"{policy}={value}" for policy, value in OWNED_POLICY.items()),
+                "UNRELATED=preserved",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "docker/generate-secrets.ps1",
+        ],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = _env_values(env_file)
+    assert values[key] and values[key] != legacy_value
+    assert values["UNRELATED"] == "preserved"
+    assert legacy_value not in (result.stdout + result.stderr)
 
 
 def _posix_deploy_environment(tmp_path: Path, repo: Path) -> dict[str, str]:
@@ -232,7 +327,11 @@ if [ "${1:-}" = "compose" ] && [ "${2:-}" = "version" ]; then
     printf 'version\\n' >> "$DEPLOY_EVENT_LOG"
 elif [ "${1:-}" = "compose" ]; then
     case " $* " in
-        *" run "*) printf 'migration\\n' >> "$DEPLOY_EVENT_LOG" ;;
+        *" run "*)
+            printf 'migration\\n' >> "$DEPLOY_EVENT_LOG"
+            printf '%s\\n' "$@" > "$DEPLOY_MIGRATION_ARGS_LOG"
+            printf '%s' "${HERMES_FORK_IMAGE-__unset__}" > "$DEPLOY_FORK_IMAGE_LOG"
+            ;;
         *" up "*) printf 'up\\n' >> "$DEPLOY_EVENT_LOG" ;;
     esac
 fi
@@ -259,16 +358,25 @@ fi
         environment["PATH"] = f"{fake_bin}{os.pathsep}{environment['PATH']}"
         event_log = str(repo / "events.log")
     environment["DEPLOY_EVENT_LOG"] = event_log
+    environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(repo / "migration-args.log")
+    environment["DEPLOY_FORK_IMAGE_LOG"] = str(repo / "fork-image.log")
+    environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
     return environment
 
 
-def test_shell_deploy_migrates_persisted_config_before_compose(
+@pytest.mark.parametrize("config_exists", (False, True))
+def test_shell_deploy_runs_security_migration_before_compose(
     tmp_path: Path,
+    config_exists: bool,
 ) -> None:
     repo = tmp_path / "hermes-agent"
     docker_dir = repo / "docker"
     docker_dir.mkdir(parents=True)
     shutil.copy2(ROOT / "docker" / "deploy.sh", docker_dir / "deploy.sh")
+    shutil.copy2(
+        ROOT / "docker" / "migrate-deployment-security.py",
+        docker_dir / "migrate-deployment-security.py",
+    )
     (docker_dir / "generate-secrets.sh").write_text(
         """#!/usr/bin/env bash
 mkdir -p data
@@ -277,15 +385,22 @@ API_SERVER_KEY=api
 HERMES_DASHBOARD_BASIC_AUTH_USERNAME=user
 HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=password
 HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret
+WEIXIN_ALLOW_ALL_USERS=0
+GATEWAY_ALLOW_ALL_USERS=false
+WEIXIN_DM_POLICY=disabled
+WEIXIN_GROUP_POLICY=disabled
+WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
 EOF
+printf 'generator\\n' >> "$DEPLOY_EVENT_LOG"
 """,
         encoding="utf-8",
     )
     (repo / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
-    data_dir = repo / "data"
-    data_dir.mkdir()
-    (data_dir / "config.yaml").write_text(
-        """dashboard:
+    if config_exists:
+        data_dir = repo / "data"
+        data_dir.mkdir()
+        (data_dir / "config.yaml").write_text(
+            """dashboard:
   basic_auth:
     username: legacy
 platforms:
@@ -295,8 +410,8 @@ platforms:
       dm_policy: open
       group_policy: allowlist
 """,
-        encoding="utf-8",
-    )
+            encoding="utf-8",
+        )
 
     result = subprocess.run(
         [_bash(), "docker/deploy.sh"],
@@ -310,9 +425,22 @@ platforms:
     assert result.returncode == 0, result.stderr
     assert (repo / "events.log").read_text(encoding="utf-8").splitlines() == [
         "version",
+        "generator",
         "migration",
         "up",
     ]
+    migration_args = (repo / "migration-args.log").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    assert "--no-deps" in migration_args
+    assert "--no-TTY" in migration_args
+    assert "hermes-gateway" in migration_args
+    assert "/opt/migrate-deployment-security.py" in migration_args
+    volume_index = migration_args.index("--volume")
+    assert migration_args[volume_index + 1].endswith(
+        "/docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
+    )
+    assert (repo / "fork-image.log").read_text(encoding="utf-8") in ("", "__unset__")
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -339,6 +467,10 @@ def test_powershell_noclone_refresh_downloads_and_migrates_before_compose(
         "WEIXIN_ALLOW_ALL_USERS=0\n",
         encoding="utf-8",
     )
+    (site_docker / "migrate-deployment-security.py").write_text(
+        "print('downloaded migration')\n",
+        encoding="utf-8",
+    )
     (site_docker / "generate-secrets.ps1").write_text(
         """param([switch]$Rotate)
 $repo = Split-Path -Parent $PSScriptRoot
@@ -350,8 +482,12 @@ New-Item -ItemType Directory -Force -Path (Join-Path $repo 'data') | Out-Null
     'HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret'
     'WEIXIN_ALLOW_ALL_USERS=0'
     'GATEWAY_ALLOW_ALL_USERS=false'
+    'WEIXIN_DM_POLICY=disabled'
+    'WEIXIN_GROUP_POLICY=disabled'
+    'WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com'
 ) | Set-Content -Encoding ASCII (Join-Path $repo 'data/.env')
 Add-Content -LiteralPath $env:DEPLOY_EVENT_LOG -Value 'generator'
+$env:DEPLOY_GENERATOR_MARKER = 'leaked-from-parent'
 """,
         encoding="utf-8",
     )
@@ -372,7 +508,7 @@ Add-Content -LiteralPath $env:DEPLOY_EVENT_LOG -Value 'generator'
     fake_docker_dir.mkdir()
     fake_docker_runner = fake_docker_dir / "fake_docker.py"
     fake_docker_runner.write_text(
-        """import base64
+        """import json
 import os
 import sys
 from pathlib import Path
@@ -384,12 +520,11 @@ if args[:2] == ['compose', 'version']:
 elif args[:1] == ['compose'] and len(args) > 3:
     if args[3] == 'run':
         event = 'migration'
-        code = args[args.index('-c') + 1]
-        marker = "base64.b64decode('"
-        if marker in code:
-            encoded = code.split(marker, 1)[1].split("')", 1)[0]
-            code = base64.b64decode(encoded).decode('utf-8')
-        Path(os.environ['DEPLOY_MIGRATION_CODE_LOG']).write_text(code, encoding='utf-8')
+        Path(os.environ['DEPLOY_MIGRATION_ARGS_LOG']).write_text(json.dumps(args), encoding='utf-8')
+        Path(os.environ['DEPLOY_GENERATOR_MARKER_LOG']).write_text(
+            os.environ.get('DEPLOY_GENERATOR_MARKER', ''), encoding='utf-8')
+        Path(os.environ['DEPLOY_FORK_IMAGE_LOG']).write_text(
+            os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
     elif args[3] == 'up':
         event = 'up'
 if event:
@@ -410,11 +545,16 @@ if event:
     base_url = f"http://127.0.0.1:{server.server_port}"
     try:
         event_log = tmp_path / "events.log"
-        migration_log = tmp_path / "migration-code.txt"
+        migration_log = tmp_path / "migration-args.json"
+        generator_marker_log = tmp_path / "generator-marker.txt"
+        fork_image_log = tmp_path / "fork-image.txt"
         environment = os.environ.copy()
         environment["PATH"] = f"{fake_docker_dir}{os.pathsep}{environment['PATH']}"
         environment["DEPLOY_EVENT_LOG"] = str(event_log)
-        environment["DEPLOY_MIGRATION_CODE_LOG"] = str(migration_log)
+        environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
+        environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
+        environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+        environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
         environment["DEPLOY_PYTHON"] = sys.executable
         environment["DEPLOY_FAKE_DOCKER"] = str(fake_docker_runner)
         result = subprocess.run(
@@ -459,14 +599,134 @@ if event:
     assert (install / "docker" / "hermes-config.yaml").is_file()
     assert (install / "docker" / "hermes-env.example").is_file()
     assert (install / "docker" / "generate-secrets.ps1").is_file()
-    migration_code = migration_log.read_text(encoding="utf-8")
-    for key in (
-        "dm_policy",
-        "group_policy",
-        "username",
-        "password",
-        "password_hash",
-        "secret",
-        "https://ilinkai.weixin.qq.com",
-    ):
-        assert key in migration_code
+    assert (install / "docker" / "migrate-deployment-security.py").is_file()
+    migration_args = json.loads(migration_log.read_text(encoding="utf-8"))
+    assert "--no-deps" in migration_args
+    assert "--no-TTY" in migration_args
+    assert "hermes-gateway" in migration_args
+    assert "/opt/migrate-deployment-security.py" in migration_args
+    volume_index = migration_args.index("--volume")
+    assert migration_args[volume_index + 1].endswith(
+        r"\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
+    )
+    assert generator_marker_log.read_text(encoding="utf-8") == ""
+    assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")
+
+
+@pytest.mark.platforms("windows")
+def test_powershell_full_deploy_generates_migrates_before_compose_in_child(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "docker" / "deploy.ps1", docker_dir / "deploy.ps1")
+    shutil.copy2(
+        ROOT / "docker" / "migrate-deployment-security.py",
+        docker_dir / "migrate-deployment-security.py",
+    )
+    (docker_dir / "generate-secrets.ps1").write_text(
+        """param([switch]$Rotate)
+$repo = Split-Path -Parent $PSScriptRoot
+New-Item -ItemType Directory -Force -Path (Join-Path $repo 'data') | Out-Null
+@(
+    'API_SERVER_KEY=api'
+    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=user'
+    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=password'
+    'HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret'
+    'WEIXIN_ALLOW_ALL_USERS=0'
+    'GATEWAY_ALLOW_ALL_USERS=false'
+    'WEIXIN_DM_POLICY=disabled'
+    'WEIXIN_GROUP_POLICY=disabled'
+    'WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com'
+) | Set-Content -Encoding ASCII (Join-Path $repo 'data/.env')
+Add-Content -LiteralPath $env:DEPLOY_EVENT_LOG -Value 'generator'
+$env:DEPLOY_GENERATOR_MARKER = 'leaked-from-parent'
+""",
+        encoding="utf-8",
+    )
+    (repo / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+
+    fake_docker_dir = tmp_path / "fake-bin"
+    fake_docker_dir.mkdir()
+    fake_docker_runner = fake_docker_dir / "fake_docker.py"
+    fake_docker_runner.write_text(
+        """import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+event = None
+if args[:2] == ['compose', 'version']:
+    event = 'version'
+elif args[:1] == ['compose'] and len(args) > 3:
+    if args[3] == 'run':
+        event = 'migration'
+        Path(os.environ['DEPLOY_MIGRATION_ARGS_LOG']).write_text(json.dumps(args), encoding='utf-8')
+        Path(os.environ['DEPLOY_GENERATOR_MARKER_LOG']).write_text(
+            os.environ.get('DEPLOY_GENERATOR_MARKER', ''), encoding='utf-8')
+        Path(os.environ['DEPLOY_FORK_IMAGE_LOG']).write_text(
+            os.environ.get('HERMES_FORK_IMAGE', '__unset__'), encoding='utf-8')
+    elif args[3] == 'up':
+        event = 'up'
+if event:
+    with open(os.environ['DEPLOY_EVENT_LOG'], 'a', encoding='utf-8') as stream:
+        stream.write(event + '\\n')
+""",
+        encoding="utf-8",
+    )
+    (fake_docker_dir / "docker.cmd").write_text(
+        '@"%DEPLOY_PYTHON%" "%DEPLOY_FAKE_DOCKER%" %*\r\n',
+        encoding="utf-8",
+    )
+
+    event_log = tmp_path / "events.log"
+    migration_log = tmp_path / "migration-args.json"
+    generator_marker_log = tmp_path / "generator-marker.txt"
+    fork_image_log = tmp_path / "fork-image.txt"
+    environment = os.environ.copy()
+    environment["PATH"] = f"{fake_docker_dir}{os.pathsep}{environment['PATH']}"
+    environment["DEPLOY_EVENT_LOG"] = str(event_log)
+    environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
+    environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
+    environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+    environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
+    environment["DEPLOY_PYTHON"] = sys.executable
+    environment["DEPLOY_FAKE_DOCKER"] = str(fake_docker_runner)
+
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "docker/deploy.ps1",
+        ],
+        cwd=repo,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert event_log.read_text(encoding="utf-8").splitlines() == [
+        "version",
+        "generator",
+        "migration",
+        "up",
+    ]
+    migration_args = json.loads(migration_log.read_text(encoding="utf-8"))
+    assert "--no-deps" in migration_args
+    assert "--no-TTY" in migration_args
+    assert "hermes-gateway" in migration_args
+    assert "/opt/migrate-deployment-security.py" in migration_args
+    volume_index = migration_args.index("--volume")
+    assert migration_args[volume_index + 1].endswith(
+        r"\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro"
+    )
+    assert generator_marker_log.read_text(encoding="utf-8") == ""
+    assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")

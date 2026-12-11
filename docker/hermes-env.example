@@ -22,15 +22,18 @@
 # POSTGRES_PASSWORD=changeme
 
 # ── WeChat (weixin) ───────────────────────────────────────────────────────────
-# Do NOT set these manually — the QR onboarding wizard writes them to
-# data/weixin/accounts/<account_id>.json and data/.env automatically.
+# Do NOT set account credentials manually — the QR onboarding wizard writes
+# them to data/weixin/accounts/<account_id>.json and data/.env automatically.
 # WEIXIN_ACCOUNT_ID=
 # WEIXIN_TOKEN=
-# WEIXIN_BASE_URL=
-# Weixin access is deny-by-default. Configure an allowlist in config.yaml before
-# changing either this flag or the disabled dm/group policies.
+# The deployment generators own the security lines below. Configure an allowlist
+# in config.yaml before changing either this flag or the disabled dm/group
+# policies.
 WEIXIN_ALLOW_ALL_USERS=0
 GATEWAY_ALLOW_ALL_USERS=false
+WEIXIN_DM_POLICY=disabled
+WEIXIN_GROUP_POLICY=disabled
+WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
 
 # ── Messaging platforms (optional) ────────────────────────────────────────────
 # TELEGRAM_BOT_TOKEN=

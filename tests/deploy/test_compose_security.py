@@ -26,7 +26,30 @@ REQUIRED_CREDENTIALS = (
 OWNED_POLICY = {
     "WEIXIN_ALLOW_ALL_USERS": "0",
     "GATEWAY_ALLOW_ALL_USERS": "false",
+    "WEIXIN_DM_POLICY": "disabled",
+    "WEIXIN_GROUP_POLICY": "disabled",
+    "WEIXIN_BASE_URL": "https://ilinkai.weixin.qq.com",
 }
+KNOWN_LEGACY_CREDENTIALS = (
+    (
+        "API_SERVER_KEY",
+        "3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb",
+    ),
+    (
+        "API_SERVER_KEY",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b216",
+    ),
+    ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "admin"),
+    ("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "hermes"),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+        "28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c",
+    ),
+    (
+        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+        "scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw=",
+    ),
+)
 
 
 def _load_yaml(path: Path):
@@ -136,6 +159,8 @@ def test_compose_requires_gitignored_env_file(name: str) -> None:
 def test_secret_template_contains_only_empty_required_values() -> None:
     values = _env_values(ROOT / "docker" / "hermes-env.example")
 
+    for key, value in OWNED_POLICY.items():
+        assert values.get(key) == value
     for key in REQUIRED_CREDENTIALS:
         assert key in values, f"missing {key} in docker/hermes-env.example"
         assert values[key] == "", f"{key} must not have a tracked default value"
@@ -265,6 +290,76 @@ def test_generator_rotate_replaces_only_owned_key_lines(generator_repo: Path) ->
     output = result.stdout + result.stderr
     assert not any(old_values[key] in output for key in REQUIRED_CREDENTIALS)
     assert not any(new_values[key] in output for key in REQUIRED_CREDENTIALS)
+
+
+def test_generator_canonicalizes_safe_policy_aliases(generator_repo: Path) -> None:
+    data_dir = generator_repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                *(f"{key}=existing-{index}" for index, key in enumerate(REQUIRED_CREDENTIALS)),
+                *(
+                    f" export {key} = {value}"
+                    for key, value in OWNED_POLICY.items()
+                ),
+                "UNRELATED=preserved",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_generator(generator_repo)
+
+    assert result.returncode == 0, result.stderr
+    policy_lines = [
+        line
+        for line in env_file.read_text(encoding="utf-8").splitlines()
+        if line.partition("=")[0].strip() in OWNED_POLICY
+    ]
+    assert policy_lines == [f"{key}={value}" for key, value in OWNED_POLICY.items()]
+    assert _env_values(env_file)["UNRELATED"] == "preserved"
+
+
+@pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_CREDENTIALS)
+def test_generator_rotates_known_legacy_credentials(
+    generator_repo: Path,
+    key: str,
+    legacy_value: str,
+) -> None:
+    data_dir = generator_repo / "data"
+    data_dir.mkdir()
+    env_file = data_dir / ".env"
+    credential_lines = [
+        (
+            f"{credential}='{legacy_value}'"
+            if credential == key
+            else f"{credential}=generated-{index}"
+        )
+        for index, credential in enumerate(REQUIRED_CREDENTIALS)
+    ]
+    env_file.write_text(
+        "\n".join(
+            [
+                *credential_lines,
+                *(f"{policy}={value}" for policy, value in OWNED_POLICY.items()),
+                "UNRELATED=preserved",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_generator(generator_repo)
+
+    assert result.returncode == 0, result.stderr
+    values = _env_values(env_file)
+    assert values[key] != legacy_value
+    assert values[key]
+    assert values["UNRELATED"] == "preserved"
+    assert legacy_value not in (result.stdout + result.stderr)
 
 
 @pytest.mark.platforms("posix")
