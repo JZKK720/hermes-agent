@@ -27,6 +27,12 @@ REQUIRED_CREDENTIAL_KEYS = (
     "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
     "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
 )
+CREDENTIAL_PATTERNS = {
+    "API_SERVER_KEY": re.compile(r"[0-9a-f]{64}"),
+    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": re.compile(r"hermes-[0-9a-f]{16}"),
+    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": re.compile(r"[0-9a-f]{64}"),
+    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": re.compile(r"[0-9a-f]{64}"),
+}
 KNOWN_PUBLIC_CREDENTIAL_VALUES = frozenset(
     {
         "admin",
@@ -48,11 +54,11 @@ WEIXIN_VALUES = {
     "group_policy": "disabled",
     "base_url": "https://ilinkai.weixin.qq.com",
 }
-DASHBOARD_CREDENTIAL_KEYS = frozenset(
-    {"username", "password", "password_hash", "secret"}
-)
 ENV_ASSIGNMENT = re.compile(
     r"^\s*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$"
+)
+ENV_BARE_KEY = re.compile(
+    r"^\s*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+(?:#.*)?)?\s*$"
 )
 
 
@@ -60,36 +66,38 @@ class MigrationError(Exception):
     pass
 
 
-def _assignment(line: str) -> tuple[str, str] | None:
-    content = line.rstrip("\r\n").lstrip("\ufeff")
+def _declaration(line: str) -> tuple[str, str | None, str] | None:
+    original = line.rstrip("\r\n")
+    content = original.lstrip("\ufeff")
     match = ENV_ASSIGNMENT.match(content)
+    if match is not None:
+        return match.group(1), match.group(2), original
+    match = ENV_BARE_KEY.match(content)
     if match is None:
         return None
-    return match.group(1), match.group(2)
-
-
-def _unquote(value: str) -> str:
-    stripped = value.strip()
-    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in {"'", '"'}:
-        return stripped[1:-1]
-    return stripped
+    return match.group(1), None, original
 
 
 def _credentials_are_safe(lines: list[str]) -> bool:
-    assignments: dict[str, list[str]] = {}
+    declarations: dict[str, list[tuple[str | None, str]]] = {}
     for line in lines:
-        parsed = _assignment(line)
+        parsed = _declaration(line)
         if parsed is None:
             continue
-        key, value = parsed
-        assignments.setdefault(key, []).append(_unquote(value))
+        key, value, original = parsed
+        declarations.setdefault(key, []).append((value, original))
 
     for key in REQUIRED_CREDENTIAL_KEYS:
-        values = assignments.get(key, [])
+        values = declarations.get(key, [])
         if len(values) != 1:
             return False
-        value = values[0]
-        if not value or value in KNOWN_PUBLIC_CREDENTIAL_VALUES:
+        value, original = values[0]
+        if (
+            value is None
+            or original != f"{key}={value}"
+            or CREDENTIAL_PATTERNS[key].fullmatch(value) is None
+            or value in KNOWN_PUBLIC_CREDENTIAL_VALUES
+        ):
             return False
     return True
 
@@ -100,18 +108,18 @@ def _policy_is_canonical(lines: list[str]) -> bool:
         for key in POLICY_VALUES
     }
     for line in lines:
-        parsed = _assignment(line)
+        parsed = _declaration(line)
         if parsed is None or parsed[0] not in assignments:
             continue
-        key, value = parsed
-        assignments[key].append((line, value))
+        key, value, original = parsed
+        assignments[key].append((original, value))
 
     for key, expected in POLICY_VALUES.items():
         values = assignments[key]
         if len(values) != 1:
             return False
         line, value = values[0]
-        if line.rstrip("\r\n") != f"{key}={expected}" or value != expected:
+        if line != f"{key}={expected}" or value != expected:
             return False
     return True
 
@@ -125,14 +133,15 @@ def _migrate_env(text: str) -> str:
     lines = text.splitlines(keepends=True)
     if not _credentials_are_safe(lines):
         raise MigrationError(
-            "required generated credential is missing, duplicated, or uses a known public value"
+            "required generated credential is missing, duplicated, or is not a "
+            "plain canonical generated value"
         )
     if _policy_is_canonical(lines):
         return text
 
     retained = []
     for line in lines:
-        parsed = _assignment(line)
+        parsed = _declaration(line)
         if parsed is None or parsed[0] not in POLICY_VALUES:
             retained.append(line)
     output = "".join(retained)
@@ -196,11 +205,7 @@ def _secure_dashboard(root: MutableMapping, label: str) -> None:
     dashboard = _mapping(root["dashboard"], f"{label}dashboard")
     if "basic_auth" not in dashboard:
         return
-    basic_auth = _mapping(dashboard["basic_auth"], f"{label}dashboard.basic_auth")
-    for key in DASHBOARD_CREDENTIAL_KEYS:
-        basic_auth.pop(key, None)
-    if not basic_auth:
-        del dashboard["basic_auth"]
+    dashboard.pop("basic_auth", None)
 
 
 def _secure_config(config: MutableMapping) -> None:
@@ -242,12 +247,7 @@ def _dashboard_is_secure(root: MutableMapping) -> bool:
         return True
     if not isinstance(dashboard, MutableMapping):
         return False
-    basic_auth = dashboard.get("basic_auth")
-    if basic_auth is None:
-        return True
-    return isinstance(basic_auth, MutableMapping) and not (
-        DASHBOARD_CREDENTIAL_KEYS & set(basic_auth)
-    )
+    return "basic_auth" not in dashboard
 
 
 def _migrate_yaml(text: str) -> str:

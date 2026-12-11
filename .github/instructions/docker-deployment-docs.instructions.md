@@ -29,4 +29,7 @@ applyTo:
   the full port map and env var reference.
 - The INSTALL.md Ports Reference table must list all exposed host ports: `9119` (dashboard), `8642` (API server + `/health`), `8644` (webhook), `5433→5432` (PostgreSQL). Update the table whenever a port binding changes.
 - Treat `data/.env`, `data/config.yaml`, and the PostgreSQL volume as persistent state in both docs and commands. Avoid suggesting `docker compose down -v` except for explicit reset instructions.
+- Native PowerShell uses `docker-compose.windows.yml` and treats
+  `%USERPROFILE%\.hermes` as its only authoritative state directory. Commands and
+  docs for that lane must not inject or describe a second repository `data/.env`.
 - When changing update instructions, include a smoke-test step that checks `docker compose ps`, the dashboard status endpoint, and the API endpoint used by OpenSpace.

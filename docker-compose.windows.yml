@@ -4,14 +4,18 @@
 # Differences from docker-compose.yml:
 #   - Removes `network_mode: host` (not supported on Docker Desktop for Windows)
 #   - Uses explicit port mappings instead
-#   - Uses Windows-style volume path for ~/.hermes
+#   - Uses %USERPROFILE%\.hermes as the single authoritative runtime-data path
 #
 # Usage:
-#   bash docker/generate-secrets.sh
+#   $DataDir = Join-Path $env:USERPROFILE '.hermes'
+#   powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1 -DataDir $DataDir
+#   docker compose -f docker-compose.windows.yml run --rm --no-deps --no-TTY `
+#     --entrypoint= --volume "${PWD}\docker\migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro" `
+#     gateway python3 /opt/migrate-deployment-security.py --data-dir /opt/data
 #   docker compose -f docker-compose.windows.yml up -d
 # Supported voice architecture for this lane:
 # - Hermes runtime comes from the published GHCR image in this compose file.
-# - Active voice provider and default voice come from mounted data/config.yaml.
+# - Active voice provider and default voice come from %USERPROFILE%\.hermes\config.yaml.
 # - edge-tts and piper-tts are runtime-wired packages, not part of a repo-local build lane.
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 #
@@ -24,12 +28,14 @@ services:
     restart: unless-stopped
     volumes:
       - ${USERPROFILE}/.hermes:/opt/data
+      - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro
     env_file:
-      - path: ./data/.env
+      - path: ${USERPROFILE}/.hermes/.env
         required: true
     environment:
       - HERMES_UID=10000
       - HERMES_GID=10000
+      - HERMES_HOME=/opt/data
       - GATEWAY_ALLOW_ALL_USERS=false
       - WEIXIN_ALLOW_ALL_USERS=0
     # Voice packages are baked into the image (Dockerfile uv pip install); the old startup
@@ -46,12 +52,14 @@ services:
       - gateway
     volumes:
       - ${USERPROFILE}/.hermes:/opt/data
+      - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro
     env_file:
-      - path: ./data/.env
+      - path: ${USERPROFILE}/.hermes/.env
         required: true
     environment:
       - HERMES_UID=10000
       - HERMES_GID=10000
+      - HERMES_HOME=/opt/data
       - HERMES_DASHBOARD_HOST=0.0.0.0
     ports:
       - "127.0.0.1:9119:9119"

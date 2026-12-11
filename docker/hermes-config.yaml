@@ -104,8 +104,8 @@ display:
 # Upstream 0.17+ requires auth for non-loopback binds (--insecure is a no-op).
 # The dashboard binds 0.0.0.0 inside the container for Docker port forwarding,
 # so basic_auth is required. docker/generate-secrets.sh creates the required
-# username, password, and signing secret in the gitignored data/.env; the
-# dashboard auth provider reads the HERMES_DASHBOARD_BASIC_AUTH_* variables.
+# username, password, and signing secret in the lane's active .env; the dashboard
+# auth provider reads the HERMES_DASHBOARD_BASIC_AUTH_* variables.
 # =============================================================================
 dashboard: {}
 
@@ -146,8 +146,8 @@ platforms:
     extra:
       dm_policy: "disabled"    # "open" | "allowlist" | "disabled"
       group_policy: "disabled" # "open" | "allowlist" | "disabled"
-      # Pin the iLink API base URL here so a stale WEIXIN_BASE_URL in data/.env
-      # (e.g. the wrong https://ilinkai.wechat.com) cannot override it.
+      # Pin the iLink API base URL here so a stale WEIXIN_BASE_URL in a legacy
+      # .env cannot override it.
       # The adapter resolution order is: extra.base_url → WEIXIN_BASE_URL env →
       # ILINK_BASE_URL constant. This pin wins.
       base_url: "https://ilinkai.weixin.qq.com"

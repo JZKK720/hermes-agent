@@ -22,6 +22,10 @@ applyTo:
 ## Safety Rules
 
 - Preserve local runtime state: never overwrite, regenerate, or delete `data/.env`, `data/config.yaml`, `data/SOUL.md`, `data/memories/`, `data/sessions/`, or the `postgres_data` volume unless the user explicitly asks.
+- On native Windows, `%USERPROFILE%\.hermes` is the only authoritative runtime
+  data path for `docker-compose.windows.yml`. Do not replace an established
+  directory with repository `data/`; import only a legacy `data\.env` when the
+  canonical home `.env` does not yet exist.
 - Avoid destructive reset commands like `docker compose down -v` or deleting `data/` during sync or image-migration work.
 - Do not push fork-specific deployment changes to `upstream`. Merge or rebase locally, then push only to `origin` unless the user explicitly wants an upstream contribution.
 - Treat bind-mounted files as part of the deployment contract. By default [docker/hermes-config.yaml](../../docker/hermes-config.yaml) stays mounted, so upstream image updates can still be partially shaped by local config. If a task reintroduces [docker/entrypoint.sh](../../docker/entrypoint.sh) or another overlay, call out that additional pinning risk explicitly.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -13,12 +14,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED_CREDENTIALS = (
-    "API_SERVER_KEY",
-    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
-    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
-    "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
-)
+CANONICAL_CREDENTIALS = {
+    "API_SERVER_KEY": "a" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "hermes-" + "1" * 16,
+    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": "b" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": "c" * 64,
+}
+REQUIRED_CREDENTIALS = tuple(CANONICAL_CREDENTIALS)
 OWNED_POLICY = {
     "WEIXIN_ALLOW_ALL_USERS": "0",
     "GATEWAY_ALLOW_ALL_USERS": "false",
@@ -115,8 +117,8 @@ def _write_credential_env(path: Path) -> None:
                 "WEIXIN_ALLOW_ALL_USERS=1",
                 "UNRELATED_SETTING=keep-exactly",
                 *(
-                    f"{key}=existing-{index}"
-                    for index, key in enumerate(REQUIRED_CREDENTIALS)
+                    f"{key}={CANONICAL_CREDENTIALS[key]}"
+                    for key in REQUIRED_CREDENTIALS
                 ),
                 "GATEWAY_ALLOW_ALL_USERS=true",
                 "WEIXIN_DM_POLICY=open",
@@ -253,6 +255,82 @@ def test_powershell_generator_migrates_policy_and_rotates_only_credentials(
 
 
 @pytest.mark.platforms("windows")
+@pytest.mark.parametrize(
+    ("key", "source_value"),
+    (
+        ("API_SERVER_KEY", f'"{"a" * 64}"'),
+        ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "hermes # old"),
+        ("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", r'"line\nbreak"'),
+        ("HERMES_DASHBOARD_BASIC_AUTH_SECRET", "${PUBLIC_SECRET}"),
+    ),
+)
+def test_powershell_generator_canonicalizes_explicit_data_directory(
+    tmp_path: Path,
+    key: str,
+    source_value: str,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(
+        ROOT / "docker" / "generate-secrets.ps1",
+        docker_dir / "generate-secrets.ps1",
+    )
+    shutil.copy2(
+        ROOT / "docker" / "hermes-env.example",
+        docker_dir / "hermes-env.example",
+    )
+    data_dir = tmp_path / "profile-home" / ".hermes"
+    data_dir.mkdir(parents=True)
+    env_file = data_dir / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                *(
+                    f"{credential}={source_value if credential == key else CANONICAL_CREDENTIALS[credential]}"
+                    for credential in REQUIRED_CREDENTIALS
+                ),
+                *(f"{policy}={value}" for policy, value in OWNED_POLICY.items()),
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    environment = os.environ.copy()
+    environment["PUBLIC_SECRET"] = "d" * 64
+
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "docker/generate-secrets.ps1",
+            "-DataDir",
+            str(data_dir),
+        ],
+        cwd=repo,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = _env_values(env_file)
+    expected_pattern = (
+        r"hermes-[0-9a-f]{16}"
+        if key == "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"
+        else r"[0-9a-f]{64}"
+    )
+    assert re.fullmatch(expected_pattern, values[key])
+    assert f"{key}={values[key]}" in env_file.read_text(encoding="utf-8").splitlines()
+    assert not (repo / "data").exists()
+
+
+@pytest.mark.platforms("windows")
 @pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_CREDENTIALS)
 def test_powershell_generator_rotates_known_legacy_credentials(
     tmp_path: Path,
@@ -381,10 +459,10 @@ def test_shell_deploy_runs_security_migration_before_compose(
         """#!/usr/bin/env bash
 mkdir -p data
 cat > data/.env <<'EOF'
-API_SERVER_KEY=api
-HERMES_DASHBOARD_BASIC_AUTH_USERNAME=user
-HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=password
-HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret
+API_SERVER_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+HERMES_DASHBOARD_BASIC_AUTH_USERNAME=hermes-1111111111111111
+HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+HERMES_DASHBOARD_BASIC_AUTH_SECRET=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 WEIXIN_ALLOW_ALL_USERS=0
 GATEWAY_ALLOW_ALL_USERS=false
 WEIXIN_DM_POLICY=disabled
@@ -443,6 +521,53 @@ platforms:
     assert (repo / "fork-image.log").read_text(encoding="utf-8") in ("", "__unset__")
 
 
+def test_shell_deploy_rejects_noncanonical_runtime_equivalent_credential(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "hermes-agent"
+    docker_dir = repo / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "docker" / "deploy.sh", docker_dir / "deploy.sh")
+    shutil.copy2(
+        ROOT / "docker" / "migrate-deployment-security.py",
+        docker_dir / "migrate-deployment-security.py",
+    )
+    (repo / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    (docker_dir / "generate-secrets.sh").write_text(
+        """#!/usr/bin/env bash
+mkdir -p data
+cat > data/.env <<'EOF'
+API_SERVER_KEY="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+HERMES_DASHBOARD_BASIC_AUTH_USERNAME=hermes-1111111111111111
+HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+HERMES_DASHBOARD_BASIC_AUTH_SECRET=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+WEIXIN_ALLOW_ALL_USERS=0
+GATEWAY_ALLOW_ALL_USERS=false
+WEIXIN_DM_POLICY=disabled
+WEIXIN_GROUP_POLICY=disabled
+WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
+EOF
+""",
+        encoding="utf-8",
+    )
+
+    environment = _posix_deploy_environment(tmp_path, repo)
+    result = subprocess.run(
+        [_bash(), "docker/deploy.sh"],
+        cwd=repo,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "required credential API_SERVER_KEY" in result.stderr
+    assert (repo / "events.log").read_text(encoding="utf-8").splitlines() == [
+        "version",
+    ]
+
+
 class _QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, _format: str, *_args: object) -> None:
         return
@@ -455,7 +580,7 @@ def test_powershell_noclone_refresh_downloads_and_migrates_before_compose(
     site = tmp_path / "site"
     site_docker = site / "docker"
     site_docker.mkdir(parents=True)
-    (site / "docker-compose.upstream.yml").write_text(
+    (site / "docker-compose.windows.yml").write_text(
         "# downloaded current compose\nservices: {}\n",
         encoding="utf-8",
     )
@@ -472,21 +597,21 @@ def test_powershell_noclone_refresh_downloads_and_migrates_before_compose(
         encoding="utf-8",
     )
     (site_docker / "generate-secrets.ps1").write_text(
-        """param([switch]$Rotate)
-$repo = Split-Path -Parent $PSScriptRoot
-New-Item -ItemType Directory -Force -Path (Join-Path $repo 'data') | Out-Null
+        """param([string]$DataDir, [switch]$Rotate)
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 @(
-    'API_SERVER_KEY=api'
-    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=user'
-    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=password'
-    'HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret'
+    'API_SERVER_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=hermes-1111111111111111'
+    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    'HERMES_DASHBOARD_BASIC_AUTH_SECRET=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
     'WEIXIN_ALLOW_ALL_USERS=0'
     'GATEWAY_ALLOW_ALL_USERS=false'
     'WEIXIN_DM_POLICY=disabled'
     'WEIXIN_GROUP_POLICY=disabled'
     'WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com'
-) | Set-Content -Encoding ASCII (Join-Path $repo 'data/.env')
+) | Set-Content -Encoding ASCII (Join-Path $DataDir '.env')
 Add-Content -LiteralPath $env:DEPLOY_EVENT_LOG -Value 'generator'
+Set-Content -LiteralPath $env:DEPLOY_DATA_DIR_LOG -Value $DataDir
 $env:DEPLOY_GENERATOR_MARKER = 'leaked-from-parent'
 """,
         encoding="utf-8",
@@ -495,7 +620,7 @@ $env:DEPLOY_GENERATOR_MARKER = 'leaked-from-parent'
     install = tmp_path / "install"
     (install / "docker").mkdir(parents=True)
     (install / "data").mkdir()
-    (install / "docker-compose.upstream.yml").write_text(
+    (install / "docker-compose.windows.yml").write_text(
         "# stale compose\n",
         encoding="utf-8",
     )
@@ -548,12 +673,19 @@ if event:
         migration_log = tmp_path / "migration-args.json"
         generator_marker_log = tmp_path / "generator-marker.txt"
         fork_image_log = tmp_path / "fork-image.txt"
+        data_dir_log = tmp_path / "data-dir.txt"
+        user_profile = tmp_path / "user-home"
+        windows_data = user_profile / ".hermes"
+        windows_data.mkdir(parents=True)
+        (windows_data / "existing-state").write_text("preserved\n", encoding="utf-8")
         environment = os.environ.copy()
         environment["PATH"] = f"{fake_docker_dir}{os.pathsep}{environment['PATH']}"
         environment["DEPLOY_EVENT_LOG"] = str(event_log)
         environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
         environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
         environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+        environment["DEPLOY_DATA_DIR_LOG"] = str(data_dir_log)
+        environment["USERPROFILE"] = str(user_profile)
         environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
         environment["DEPLOY_PYTHON"] = sys.executable
         environment["DEPLOY_FAKE_DOCKER"] = str(fake_docker_runner)
@@ -593,7 +725,7 @@ if event:
         "migration",
         "up",
     ]
-    assert (install / "docker-compose.upstream.yml").read_text(
+    assert (install / "docker-compose.windows.yml").read_text(
         encoding="utf-8"
     ).startswith("# downloaded current compose")
     assert (install / "docker" / "hermes-config.yaml").is_file()
@@ -603,7 +735,7 @@ if event:
     migration_args = json.loads(migration_log.read_text(encoding="utf-8"))
     assert "--no-deps" in migration_args
     assert "--no-TTY" in migration_args
-    assert "hermes-gateway" in migration_args
+    assert "gateway" in migration_args
     assert "/opt/migrate-deployment-security.py" in migration_args
     volume_index = migration_args.index("--volume")
     assert migration_args[volume_index + 1].endswith(
@@ -611,11 +743,26 @@ if event:
     )
     assert generator_marker_log.read_text(encoding="utf-8") == ""
     assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")
+    assert Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve() == (
+        user_profile / ".hermes"
+    ).resolve()
+    assert (user_profile / ".hermes" / "existing-state").read_text(
+        encoding="utf-8"
+    ) == "preserved\n"
 
 
 @pytest.mark.platforms("windows")
+@pytest.mark.parametrize(
+    ("api_source", "should_succeed"),
+    (
+        ("a" * 64, True),
+        (f'"{"a" * 64}"', False),
+    ),
+)
 def test_powershell_full_deploy_generates_migrates_before_compose_in_child(
     tmp_path: Path,
+    api_source: str,
+    should_succeed: bool,
 ) -> None:
     repo = tmp_path / "hermes-agent"
     docker_dir = repo / "docker"
@@ -626,23 +773,23 @@ def test_powershell_full_deploy_generates_migrates_before_compose_in_child(
         docker_dir / "migrate-deployment-security.py",
     )
     (docker_dir / "generate-secrets.ps1").write_text(
-        """param([switch]$Rotate)
-$repo = Split-Path -Parent $PSScriptRoot
-New-Item -ItemType Directory -Force -Path (Join-Path $repo 'data') | Out-Null
+        """param([string]$DataDir, [switch]$Rotate)
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 @(
-    'API_SERVER_KEY=api'
-    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=user'
-    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=password'
-    'HERMES_DASHBOARD_BASIC_AUTH_SECRET=secret'
+    'API_SERVER_KEY=__API_SOURCE__'
+    'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=hermes-1111111111111111'
+    'HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    'HERMES_DASHBOARD_BASIC_AUTH_SECRET=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
     'WEIXIN_ALLOW_ALL_USERS=0'
     'GATEWAY_ALLOW_ALL_USERS=false'
     'WEIXIN_DM_POLICY=disabled'
     'WEIXIN_GROUP_POLICY=disabled'
     'WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com'
-) | Set-Content -Encoding ASCII (Join-Path $repo 'data/.env')
+) | Set-Content -Encoding ASCII (Join-Path $DataDir '.env')
 Add-Content -LiteralPath $env:DEPLOY_EVENT_LOG -Value 'generator'
+Set-Content -LiteralPath $env:DEPLOY_DATA_DIR_LOG -Value $DataDir
 $env:DEPLOY_GENERATOR_MARKER = 'leaked-from-parent'
-""",
+""".replace("__API_SOURCE__", api_source),
         encoding="utf-8",
     )
     (repo / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
@@ -685,12 +832,19 @@ if event:
     migration_log = tmp_path / "migration-args.json"
     generator_marker_log = tmp_path / "generator-marker.txt"
     fork_image_log = tmp_path / "fork-image.txt"
+    data_dir_log = tmp_path / "data-dir.txt"
+    user_profile = tmp_path / "user-home"
+    windows_data = user_profile / ".hermes"
+    windows_data.mkdir(parents=True)
+    (windows_data / "existing-state").write_text("preserved\n", encoding="utf-8")
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_docker_dir}{os.pathsep}{environment['PATH']}"
     environment["DEPLOY_EVENT_LOG"] = str(event_log)
     environment["DEPLOY_MIGRATION_ARGS_LOG"] = str(migration_log)
     environment["DEPLOY_GENERATOR_MARKER_LOG"] = str(generator_marker_log)
     environment["DEPLOY_FORK_IMAGE_LOG"] = str(fork_image_log)
+    environment["DEPLOY_DATA_DIR_LOG"] = str(data_dir_log)
+    environment["USERPROFILE"] = str(user_profile)
     environment["HERMES_FORK_IMAGE"] = "ghcr.io/untrusted/not-the-pinned-image"
     environment["DEPLOY_PYTHON"] = sys.executable
     environment["DEPLOY_FAKE_DOCKER"] = str(fake_docker_runner)
@@ -712,6 +866,16 @@ if event:
         check=False,
     )
 
+    if not should_succeed:
+        assert result.returncode != 0
+        assert "not a canonical generated value" in result.stderr
+        assert event_log.read_text(encoding="utf-8").splitlines() == [
+            "version",
+            "generator",
+        ]
+        assert not migration_log.exists()
+        return
+
     assert result.returncode == 0, result.stderr
     assert event_log.read_text(encoding="utf-8").splitlines() == [
         "version",
@@ -722,7 +886,7 @@ if event:
     migration_args = json.loads(migration_log.read_text(encoding="utf-8"))
     assert "--no-deps" in migration_args
     assert "--no-TTY" in migration_args
-    assert "hermes-gateway" in migration_args
+    assert "gateway" in migration_args
     assert "/opt/migrate-deployment-security.py" in migration_args
     volume_index = migration_args.index("--volume")
     assert migration_args[volume_index + 1].endswith(
@@ -730,3 +894,9 @@ if event:
     )
     assert generator_marker_log.read_text(encoding="utf-8") == ""
     assert fork_image_log.read_text(encoding="utf-8") in ("", "__unset__")
+    assert Path(data_dir_log.read_text(encoding="utf-8").strip()).resolve() == (
+        user_profile / ".hermes"
+    ).resolve()
+    assert (user_profile / ".hermes" / "existing-state").read_text(
+        encoding="utf-8"
+    ) == "preserved\n"

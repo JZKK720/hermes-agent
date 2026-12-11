@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
+    [string]$DataDir = '',
     [switch]$Rotate
 )
 
@@ -9,7 +10,11 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoDir = Split-Path -Parent $ScriptDir
-$DataDir = Join-Path $RepoDir 'data'
+if ([string]::IsNullOrWhiteSpace($DataDir)) {
+    $DataDir = Join-Path $RepoDir 'data'
+} else {
+    $DataDir = [System.IO.Path]::GetFullPath($DataDir)
+}
 $EnvFile = Join-Path $DataDir '.env'
 $EnvTemplate = Join-Path $ScriptDir 'hermes-env.example'
 $RequiredKeys = @(
@@ -53,28 +58,36 @@ function Assert-NotReparsePoint {
     }
 }
 
-function Get-EnvAssignment {
+function Get-EnvDeclaration {
     param([string]$Line)
 
-    if ($Line -match '^\s*(?:export\s+)?([^\s=]+)\s*=(.*)$') {
+    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
         return [pscustomobject]@{
             Name = $Matches[1].TrimEnd()
             Value = $Matches[2]
+            Line = $Line
+        }
+    }
+    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+#.*)?\s*$') {
+        return [pscustomobject]@{
+            Name = $Matches[1]
+            Value = $null
+            Line = $Line
         }
     }
     return $null
 }
 
-function Get-EnvValues {
+function Get-EnvDeclarations {
     param(
         [string[]]$Lines,
         [string]$Key
     )
 
     foreach ($line in $Lines) {
-        $assignment = Get-EnvAssignment -Line $line
-        if ($assignment -and $assignment.Name -eq $Key) {
-            $assignment.Value
+        $declaration = Get-EnvDeclaration -Line $line
+        if ($declaration -and $declaration.Name -ceq $Key) {
+            $declaration
         }
     }
 }
@@ -86,44 +99,33 @@ function Test-PolicyIsCanonical {
         [string]$Expected
     )
 
-    $assignments = @(
-        foreach ($line in $Lines) {
-            $assignment = Get-EnvAssignment -Line $line
-            if ($assignment -and $assignment.Name -eq $Key) {
-                [pscustomobject]@{
-                    Line = $line
-                    Value = $assignment.Value
-                }
-            }
-        }
-    )
-    return $assignments.Count -eq 1 -and
-        $assignments[0].Line -ceq "$Key=$Expected" -and
-        $assignments[0].Value -ceq $Expected
-}
-
-function ConvertTo-EnvValue {
-    param([string]$Value)
-
-    $trimmed = $Value.Trim()
-    if ($trimmed.Length -ge 2) {
-        $first = $trimmed[0]
-        $last = $trimmed[$trimmed.Length - 1]
-        if (($first -eq '"' -and $last -eq '"') -or ($first -eq "'" -and $last -eq "'")) {
-            return $trimmed.Substring(1, $trimmed.Length - 2)
-        }
-    }
-    return $trimmed
+    $declarations = @(Get-EnvDeclarations -Lines $Lines -Key $Key)
+    return $declarations.Count -eq 1 -and
+        $declarations[0].Line -ceq "$Key=$Expected" -and
+        $declarations[0].Value -ceq $Expected
 }
 
 function Test-CredentialIsUsable {
-    param([string]$Value)
+    param(
+        [string[]]$Lines,
+        [string]$Key
+    )
 
-    $normalized = ConvertTo-EnvValue -Value $Value
-    if ([string]::IsNullOrWhiteSpace($normalized)) {
+    $declarations = @(Get-EnvDeclarations -Lines $Lines -Key $Key)
+    if ($declarations.Count -ne 1 -or $null -eq $declarations[0].Value) {
         return $false
     }
-    return $KnownPublicCredentialValues -notcontains $normalized
+    $value = $declarations[0].Value
+    if ($declarations[0].Line -cne "$Key=$value") {
+        return $false
+    }
+    $pattern = if ($Key -eq 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME') {
+        '^hermes-[0-9a-f]{16}$'
+    } else {
+        '^[0-9a-f]{64}$'
+    }
+    return [regex]::IsMatch($value, $pattern) -and
+        $KnownPublicCredentialValues -notcontains $value
 }
 
 function New-RandomHex {
@@ -169,18 +171,17 @@ if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
         throw "[secrets] ERROR: missing credential template: $EnvTemplate"
     }
     Copy-Item -LiteralPath $EnvTemplate -Destination $EnvFile
-    Write-Log 'Created data/.env from docker/hermes-env.example'
+    Write-Log "Created $EnvFile from docker/hermes-env.example"
 }
 
 $lines = [System.IO.File]::ReadAllLines($EnvFile)
 $values = @{}
 $needsUpdate = $false
 foreach ($key in $RequiredKeys) {
-    $existingValues = @(Get-EnvValues -Lines $lines -Key $key)
+    $existingValues = @(Get-EnvDeclarations -Lines $lines -Key $key)
     if (-not $Rotate -and
-        $existingValues.Count -eq 1 -and
-        (Test-CredentialIsUsable -Value $existingValues[0])) {
-        $values[$key] = $existingValues[0]
+        (Test-CredentialIsUsable -Lines $lines -Key $key)) {
+        $values[$key] = $existingValues[0].Value
     } else {
         $values[$key] = New-CredentialValue -Key $key
         $needsUpdate = $true
@@ -200,8 +201,8 @@ if (-not $needsUpdate) {
 $ownedKeys = @($RequiredKeys) + @($PolicyValues.Keys)
 $retained = [System.Collections.Generic.List[string]]::new()
 foreach ($line in $lines) {
-    $assignment = Get-EnvAssignment -Line $line
-    if (-not $assignment -or $ownedKeys -notcontains $assignment.Name) {
+    $declaration = Get-EnvDeclaration -Line $line
+    if (-not $declaration -or $ownedKeys -notcontains $declaration.Name) {
         [void]$retained.Add($line)
     }
 }

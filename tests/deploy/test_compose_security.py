@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import stat
 import subprocess
+import sys
+from io import StringIO
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,12 +21,14 @@ COMPOSE_FILES = (
     "docker-compose.upstream.yml",
     "docker-compose.windows.yml",
 )
-REQUIRED_CREDENTIALS = (
-    "API_SERVER_KEY",
-    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
-    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
-    "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
-)
+MIGRATION = ROOT / "docker" / "migrate-deployment-security.py"
+CANONICAL_CREDENTIALS = {
+    "API_SERVER_KEY": "a" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "hermes-" + "1" * 16,
+    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": "b" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": "c" * 64,
+}
+REQUIRED_CREDENTIALS = tuple(CANONICAL_CREDENTIALS)
 OWNED_POLICY = {
     "WEIXIN_ALLOW_ALL_USERS": "0",
     "GATEWAY_ALLOW_ALL_USERS": "false",
@@ -150,10 +156,55 @@ def test_compose_requires_gitignored_env_file(name: str) -> None:
         for entry in (mapping.get("env_file") or ())
         if isinstance(entry, Mapping)
     ]
+    expected_path = (
+        "${USERPROFILE}/.hermes/.env"
+        if name == "docker-compose.windows.yml"
+        else "./data/.env"
+    )
     assert any(
-        entry.get("path") == "./data/.env" and entry.get("required") is True
+        entry.get("path") == expected_path and entry.get("required") is True
         for entry in env_files
-    ), f"{name} must require data/.env"
+    ), f"{name} must require {expected_path}"
+
+
+def test_windows_compose_uses_one_authoritative_data_path() -> None:
+    compose = _load_yaml(ROOT / "docker-compose.windows.yml")
+    services = compose["services"]
+
+    for service in ("gateway", "dashboard"):
+        env_files = services[service]["env_file"]
+        assert env_files == [
+            {"path": "${USERPROFILE}/.hermes/.env", "required": True}
+        ]
+        data_mounts = [
+            volume
+            for volume in services[service]["volumes"]
+            if isinstance(volume, str) and volume.endswith(":/opt/data")
+        ]
+        assert data_mounts == ["${USERPROFILE}/.hermes:/opt/data"]
+
+
+@pytest.mark.parametrize(
+    ("name", "service", "published"),
+    (
+        ("docker-compose.yml", "hermes-web", "127.0.0.1:9119:9119"),
+        ("docker-compose.yml", "hermes-gateway", "127.0.0.1:8642:8642"),
+        ("docker-compose.yml", "hermes-gateway", "127.0.0.1:8644:8644"),
+        ("docker-compose.yml", "postgres", "127.0.0.1:5433:5432"),
+        ("docker-compose.upstream.yml", "hermes-web", "127.0.0.1:9119:9119"),
+        ("docker-compose.upstream.yml", "hermes-gateway", "127.0.0.1:8642:8642"),
+        ("docker-compose.upstream.yml", "hermes-gateway", "127.0.0.1:8644:8644"),
+        ("docker-compose.upstream.yml", "postgres", "127.0.0.1:5433:5432"),
+        ("docker-compose.windows.yml", "dashboard", "127.0.0.1:9119:9119"),
+    ),
+)
+def test_compose_publications_remain_loopback_only(
+    name: str,
+    service: str,
+    published: str,
+) -> None:
+    compose = _load_yaml(ROOT / name)
+    assert published in compose["services"][service].get("ports", ())
 
 
 def test_secret_template_contains_only_empty_required_values() -> None:
@@ -206,6 +257,19 @@ def _run_generator(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _docker_compose() -> str | None:
+    docker = shutil.which("docker")
+    if docker is None:
+        return None
+    result = subprocess.run(
+        [docker, "compose", "version"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return docker if result.returncode == 0 else None
+
+
 def test_generator_preserves_existing_required_values_idempotently(
     generator_repo: Path,
 ) -> None:
@@ -214,12 +278,12 @@ def test_generator_preserves_existing_required_values_idempotently(
     original = "\n".join(
         [
             "# keep this comment",
-            f"{REQUIRED_CREDENTIALS[0]}=existing-api-key",
+            f"{REQUIRED_CREDENTIALS[0]}={CANONICAL_CREDENTIALS[REQUIRED_CREDENTIALS[0]]}",
             "UNRELATED_SETTING=keep-exactly",
             *(f"{key}={value}" for key, value in OWNED_POLICY.items()),
             *(
-                f"{key}=existing-{index}"
-                for index, key in enumerate(REQUIRED_CREDENTIALS[1:], start=1)
+                f"{key}={CANONICAL_CREDENTIALS[key]}"
+                for key in REQUIRED_CREDENTIALS[1:]
             ),
             "",
         ]
@@ -299,7 +363,10 @@ def test_generator_canonicalizes_safe_policy_aliases(generator_repo: Path) -> No
     env_file.write_text(
         "\n".join(
             [
-                *(f"{key}=existing-{index}" for index, key in enumerate(REQUIRED_CREDENTIALS)),
+                *(
+                    f"{key}={CANONICAL_CREDENTIALS[key]}"
+                    for key in REQUIRED_CREDENTIALS
+                ),
                 *(
                     f" export {key} = {value}"
                     for key, value in OWNED_POLICY.items()
@@ -321,6 +388,201 @@ def test_generator_canonicalizes_safe_policy_aliases(generator_repo: Path) -> No
     ]
     assert policy_lines == [f"{key}={value}" for key, value in OWNED_POLICY.items()]
     assert _env_values(env_file)["UNRELATED"] == "preserved"
+
+
+@pytest.mark.parametrize(
+    ("key", "source_value", "effective_value"),
+    (
+        (
+            "API_SERVER_KEY",
+            f'"{CANONICAL_CREDENTIALS["API_SERVER_KEY"]}"',
+            CANONICAL_CREDENTIALS["API_SERVER_KEY"],
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+            "hermes # old",
+            "hermes",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+            "'admin'",
+            "admin",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+            r'"line\nbreak"',
+            "line\nbreak",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+            "${PUBLIC_SECRET}",
+            "d" * 64,
+        ),
+    ),
+)
+def test_generator_replaces_noncanonical_runtime_equivalent_credentials(
+    generator_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    source_value: str,
+    effective_value: str,
+) -> None:
+    monkeypatch.setenv("PUBLIC_SECRET", "d" * 64)
+    data_dir = generator_repo / "data"
+    data_dir.mkdir()
+    lines = [
+        *(
+            f"{credential}={source_value if credential == key else CANONICAL_CREDENTIALS[credential]}"
+            for credential in REQUIRED_CREDENTIALS
+        ),
+        *(f"{policy}={value}" for policy, value in OWNED_POLICY.items()),
+        "UNRELATED=preserved",
+        "",
+    ]
+    env_file = data_dir / ".env"
+    env_file.write_text("\n".join(lines), encoding="utf-8")
+    assert dotenv_values(stream=StringIO(env_file.read_text(encoding="utf-8")))[key] == effective_value
+
+    result = _run_generator(generator_repo)
+
+    assert result.returncode == 0, result.stderr
+    value = _env_values(env_file)[key]
+    expected_pattern = (
+        r"hermes-[0-9a-f]{16}"
+        if key == "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"
+        else r"[0-9a-f]{64}"
+    )
+    assert re.fullmatch(expected_pattern, value)
+    assert f"{key}={value}" in env_file.read_text(encoding="utf-8").splitlines()
+    assert value != effective_value
+    assert _env_values(env_file)["UNRELATED"] == "preserved"
+
+
+def test_generator_accepts_an_explicit_data_directory(generator_repo: Path) -> None:
+    custom_data = generator_repo / "persistent-home" / ".hermes"
+
+    result = _run_generator(generator_repo, "--data-dir", str(custom_data))
+
+    assert result.returncode == 0, result.stderr
+    assert (custom_data / ".env").is_file()
+    assert not (generator_repo / "data").exists()
+
+
+@pytest.mark.parametrize(
+    ("compose_name", "services", "windows_lane"),
+    (
+        ("docker-compose.yml", ("hermes-web", "hermes-gateway"), False),
+        (
+            "docker-compose.upstream.yml",
+            ("hermes-web", "hermes-gateway"),
+            False,
+        ),
+        ("docker-compose.windows.yml", ("gateway", "dashboard"), True),
+    ),
+)
+def test_migrated_effective_compose_config_uses_only_authoritative_data(
+    tmp_path: Path,
+    compose_name: str,
+    services: tuple[str, ...],
+    windows_lane: bool,
+) -> None:
+    docker = _docker_compose()
+    if docker is None:
+        pytest.skip("Docker Compose is required for effective-config renders")
+
+    project = tmp_path / "project"
+    docker_dir = project / "docker"
+    docker_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / compose_name, project / compose_name)
+    shutil.copy2(ROOT / "docker" / "hermes-config.yaml", docker_dir / "hermes-config.yaml")
+    profile_home = tmp_path / "profile"
+    data_dir = profile_home / ".hermes" if windows_lane else project / "data"
+    data_dir.mkdir(parents=True)
+    stale_data = project / "data"
+    stale_data.mkdir(exist_ok=True)
+    env_lines = [
+        *(f"{key}={value}" for key, value in CANONICAL_CREDENTIALS.items()),
+        *(
+            f"{key}={'1' if key == 'WEIXIN_ALLOW_ALL_USERS' else 'stale'}"
+            for key in OWNED_POLICY
+        ),
+    ]
+    (data_dir / ".env").write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    (data_dir / "config.yaml").write_text(
+        """dashboard:
+  basic_auth:
+    username: legacy
+    password: legacy
+platforms:
+  weixin:
+    extra:
+      base_url: https://ilinkai.weixin.qq.com
+      dm_policy: open
+      group_policy: allowlist
+""",
+        encoding="utf-8",
+    )
+    if windows_lane:
+        (stale_data / ".env").write_text(
+            "\n".join(
+                [
+                    *(f"{key}={'e' * 64}" for key in CANONICAL_CREDENTIALS),
+                    "WEIXIN_ALLOW_ALL_USERS=1",
+                    "GATEWAY_ALLOW_ALL_USERS=true",
+                    "WEIXIN_DM_POLICY=open",
+                    "WEIXIN_GROUP_POLICY=allowlist",
+                    "WEIXIN_BASE_URL=https://attacker.example",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+    migration = subprocess.run(
+        [sys.executable, str(MIGRATION), "--data-dir", str(data_dir)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert migration.returncode == 0, migration.stderr
+
+    environment = os.environ.copy()
+    environment["USERPROFILE"] = str(profile_home)
+    environment["CUBECLOUD_WORKSPACE_DIR"] = str(tmp_path / "workspace")
+    environment.pop("HERMES_FORK_IMAGE", None)
+    rendered = subprocess.run(
+        [
+            docker,
+            "compose",
+            "-f",
+            compose_name,
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=project,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert rendered.returncode == 0, rendered.stderr
+    effective = json.loads(rendered.stdout)
+    for service in services:
+        container_environment = effective["services"][service]["environment"]
+        for key, value in CANONICAL_CREDENTIALS.items():
+            assert container_environment[key] == value
+        for key, value in OWNED_POLICY.items():
+            assert container_environment[key] == value
+
+    config = _load_yaml(data_dir / "config.yaml")
+    assert "basic_auth" not in config["dashboard"]
+    assert config["platforms"]["weixin"]["extra"] == {
+        "base_url": "https://ilinkai.weixin.qq.com",
+        "dm_policy": "disabled",
+        "group_policy": "disabled",
+    }
 
 
 @pytest.mark.parametrize(("key", "legacy_value"), KNOWN_LEGACY_CREDENTIALS)

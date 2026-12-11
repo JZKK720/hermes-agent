@@ -3,7 +3,10 @@ description: "Use when the user asks to install, deploy, or spin up the Hermes s
 name: "Quick Deploy from Fork"
 applyTo:
   - "docker/deploy.sh"
+  - "docker/deploy.ps1"
+  - "docker/deploy-noclone.ps1"
   - "docker-compose.upstream.yml"
+  - "docker-compose.windows.yml"
   - "INSTALL.md"
 ---
 
@@ -33,10 +36,11 @@ curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/de
 irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1 | iex
 ```
 
-Downloads only `docker-compose.upstream.yml` and `docker/hermes-config.yaml`
-(no `git clone`). Creates `data/.env` from the remote template, then pulls and
-recreates the stack from the fork's GHCR image. Override the install directory
-with `-InstallDir C:\hermes` (passed via `iex` by wrapping in a scriptblock).
+Downloads the Windows Compose lane plus the deployment templates (no
+`git clone`), then creates `%USERPROFILE%\.hermes\.env`, runs the persisted-state
+migration against that same directory, and recreates the stack from the fork's
+GHCR image. Override the code download directory with `-InstallDir C:\hermes`;
+runtime state remains in `%USERPROFILE%\.hermes`.
 
 ### Windows PowerShell (native, full clone)
 
@@ -54,12 +58,17 @@ Prerequisites on the target machine:
 
 ## What the deploy script does
 
-Both `deploy.sh` (bash) and `deploy.ps1` (PowerShell) perform the same steps:
+The deployers use one authoritative state path per lane:
 
-1. Clones `JZKK720/hermes-agent` (skipped if already cloned)
-2. Creates `data/` and seeds `data/.env` from `docker/hermes-env.example`
-3. Pins the weixin `base_url` in `data/config.yaml` (if present, prevents stale-session errors)
-4. Runs `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans`
+1. `deploy.sh` uses repository-local `data/` with `docker-compose.upstream.yml`.
+2. Native PowerShell uses `%USERPROFILE%\.hermes` with
+   `docker-compose.windows.yml`; it does not activate a second repository
+   `data/.env`.
+3. Each lane generates canonical credentials, rewrites the owned policy keys,
+   and migrates persisted config before Compose starts.
+4. Existing Windows state is preserved. If `%USERPROFILE%\.hermes\.env` is
+   absent, a legacy repository `data\.env` is imported before generation.
+5. Compose renders and starts the digest-pinned fork image.
 
 ## Post-install: connect WeChat
 
@@ -78,9 +87,16 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 ```
 
 This preserves `data/.env`, `data/config.yaml`, sessions, memories, and the
-PostgreSQL volume while refreshing the immutable fork GHCR image.
+PostgreSQL volume on the repository lane while refreshing the immutable fork
+GHCR image. On native Windows, update
+`docker-compose.windows.yml`; its persistent state remains entirely under
+`%USERPROFILE%\.hermes`.
 
 ## Services after deploy
+
+The full service/port table is for the repository/upstream lane. Native Windows
+publishes only the dashboard on `127.0.0.1:9119` and uses the Compose services
+`dashboard` and `gateway`; it intentionally has no PostgreSQL service.
 
 | Service | URL / Port | Notes |
 |---------|-----------|-------|
@@ -101,4 +117,5 @@ docker compose ps
 curl -s http://127.0.0.1:9119/api/status | head -5
 ```
 
-All three containers should show `(healthy)`.
+The repository lane should show all three containers healthy. The native
+Windows lane should show the two containers it defines.

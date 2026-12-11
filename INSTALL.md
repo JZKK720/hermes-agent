@@ -23,6 +23,8 @@ To use a different model, follow the [Change the model](#change-the-model) secti
 
 ## Quick Install (one command)
 
+### Linux / macOS / WSL / Git Bash
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy.sh | bash
 ```
@@ -32,11 +34,30 @@ the fork's GHCR-published
 `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`
 image pin with `docker-compose.upstream.yml`.
 
+### Windows PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/deploy-noclone.ps1 | iex
+```
+
+The native installer uses `docker-compose.windows.yml`. Its one authoritative
+persistent directory is `%USERPROFILE%\.hermes`: Compose, the credential
+generator, the security migration, and the running containers all read the same
+`.env` and runtime data. An existing `%USERPROFILE%\.hermes` directory is never
+replaced. If only an older repository-local `data/.env` exists, the installer
+imports it into `%USERPROFILE%\.hermes` before enforcing canonical values.
+
 Routine updates on an existing machine stay pinned to the fork's GHCR image:
 
 ```bash
 git pull origin main
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
+```
+
+On Windows:
+
+```powershell
+docker compose -f docker-compose.windows.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
 **Explicit mutable override only:** to intentionally test the moving upstream Docker Hub tag, set `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` before running compose. Leave the variable unset for the immutable fork default.
@@ -61,6 +82,30 @@ cp docker/hermes-env.example data/.env
 
 Edit `data/.env` if needed (see [Configuration](#configuration) below). For a plain Ollama setup no changes are required.
 
+For a direct native-Windows install, use one PowerShell data directory instead:
+
+```powershell
+$DataDir = Join-Path $env:USERPROFILE '.hermes'
+powershell -NoProfile -ExecutionPolicy Bypass -File docker\generate-secrets.ps1 -DataDir $DataDir
+$Migration = "$(Resolve-Path docker\migrate-deployment-security.py):/opt/migrate-deployment-security.py:ro"
+docker compose -f docker-compose.windows.yml run --rm --no-deps --no-TTY `
+  --entrypoint= --volume $Migration gateway `
+  python3 /opt/migrate-deployment-security.py --data-dir /opt/data
+```
+
+If a pre-migration Windows installation has only repository-local `data\` state
+and `%USERPROFILE%\.hermes` does not yet exist, create the canonical directory
+and copy that state before running the generator:
+
+```powershell
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+Copy-Item .\data\* $DataDir -Recurse -Force
+```
+
+If `%USERPROFILE%\.hermes` already exists, leave it authoritative. The
+installers import only a missing legacy `.env` into that established directory;
+do not merge a stale repository copy over it.
+
 ### 3. Start all services
 
 ```bash
@@ -68,6 +113,15 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 ```
 
 This keeps the local `data/.env`, `data/config.yaml`, sessions, memories, and PostgreSQL data while pulling the fork's GHCR-published immutable image pin. Use this pulled-image compose path for routine refreshes on this fork; do not switch the machine to a fork-owned build lane for normal updates.
+
+On native Windows:
+
+```powershell
+docker compose -f docker-compose.windows.yml up -d --pull always --force-recreate --remove-orphans
+```
+
+The Windows lane intentionally has the `gateway` and `dashboard` services only;
+the repository/upstream lane retains the PostgreSQL service.
 
 ### Voice runtime note
 
@@ -78,6 +132,10 @@ Voice provider choice, default voice selection, and optional voice backends are 
 ---
 
 ## Services
+
+This table and the commands that name `hermes-web` / `hermes-gateway` describe
+the repository/upstream lane. The native Windows lane publishes only the
+dashboard on loopback and uses the `dashboard` / `gateway` service names.
 
 | Service        | URL                   | Description                                                                                                                         |
 | -------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -146,7 +204,11 @@ adapter itself has no separate public HTTP port — verify it with
 
 ## Configuration
 
-### `data/.env` — secrets (never committed to git)
+### Active `.env` — secrets (never committed to git)
+
+The repository/upstream lane uses `data/.env`. The native Windows lane uses
+`%USERPROFILE%\.hermes\.env`; all Compose services in that lane mount the same
+directory at `/opt/data`.
 
 | Variable                              | Purpose                                                            | Required                    |
 | ------------------------------------- | ------------------------------------------------------------------ | --------------------------- |
@@ -156,9 +218,11 @@ adapter itself has no separate public HTTP port — verify it with
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | Slack gateway                                                      | Optional                    |
 | `EXA_API_KEY`                         | AI-native web search                                               | Optional                    |
 
-WeChat personal accounts (`weixin`) do not use tokens — credentials are obtained via the QR wizard and saved to `data/weixin/accounts/`.
+WeChat personal accounts (`weixin`) do not use tokens — credentials are obtained
+via the QR wizard and saved below the active data directory at
+`weixin/accounts/`.
 
-> **Weixin "Session expired" fix:** If the gateway logs `Session expired; pausing for 10 minutes`, check `data/.env` for a wrong `WEIXIN_BASE_URL=https://ilinkai.wechat.com` (missing `.qq.com`). The correct URL is `https://ilinkai.weixin.qq.com`. To pin it permanently in `data/config.yaml` (wins over any stale env var):
+> **Weixin "Session expired" fix:** If the gateway logs `Session expired; pausing for 10 minutes`, check the active `.env` for a wrong `WEIXIN_BASE_URL=https://ilinkai.wechat.com` (missing `.qq.com`). The correct URL is `https://ilinkai.weixin.qq.com`. The migration rewrites this policy in the active state directory and the config template also pins it:
 >
 > ```bash
 > docker compose -f docker-compose.upstream.yml run --rm --no-deps --entrypoint "" hermes-gateway python3 -c "
@@ -174,10 +238,12 @@ WeChat personal accounts (`weixin`) do not use tokens — credentials are obtain
 > docker restart hermes-gateway
 > ```
 
-### `data/config.yaml` — runtime settings
+### Active `config.yaml` — runtime settings
 
-Auto-created from `docker/hermes-config.yaml` on first start.  
-Edit directly; no rebuild needed — takes effect on next container restart.
+It is auto-created at `data/config.yaml` for the repository/upstream lane and
+`%USERPROFILE%\.hermes\config.yaml` for native Windows. Edit the active file
+directly; no rebuild is needed, and changes take effect on the next container
+restart.
 
 ### Change the model
 

@@ -4,8 +4,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-DATA_DIR="$REPO_DIR/data"
-ENV_FILE="$DATA_DIR/.env"
 ENV_TEMPLATE="$SCRIPT_DIR/hermes-env.example"
 REQUIRED_KEYS=(
     API_SERVER_KEY
@@ -37,21 +35,34 @@ KNOWN_PUBLIC_CREDENTIAL_VALUES=(
 )
 
 ROTATE=0
-case "${1:-}" in
-    "")
-        ;;
-    --rotate)
-        ROTATE=1
-        ;;
-    *)
-        echo "Usage: bash docker/generate-secrets.sh [--rotate]" >&2
-        exit 2
-        ;;
-esac
-if [ "$#" -gt 1 ]; then
-    echo "Usage: bash docker/generate-secrets.sh [--rotate]" >&2
-    exit 2
+DATA_DIR="$REPO_DIR/data"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --rotate)
+            ROTATE=1
+            ;;
+        --data-dir)
+            [ "$#" -ge 2 ] || {
+                echo "Usage: bash docker/generate-secrets.sh [--data-dir PATH] [--rotate]" >&2
+                exit 2
+            }
+            DATA_DIR="$2"
+            shift
+            ;;
+        *)
+            echo "Usage: bash docker/generate-secrets.sh [--data-dir PATH] [--rotate]" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+if command -v cygpath >/dev/null 2>&1 &&
+    [[ "$DATA_DIR" =~ ^[[:alpha:]]:[/\\] ]]; then
+    DATA_DIR="$(cygpath -u "$DATA_DIR")"
+elif [[ "$DATA_DIR" != /* ]]; then
+    DATA_DIR="$REPO_DIR/$DATA_DIR"
 fi
+ENV_FILE="$DATA_DIR/.env"
 
 log() {
     printf '[secrets] %s\n' "$*"
@@ -85,6 +96,7 @@ read_env_value() {
         {
             line = $0
             sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
             sub(/^[[:space:]]*/, "", line)
             if (line ~ /^export[[:space:]]+/) {
                 sub(/^export[[:space:]]+/, "", line)
@@ -103,13 +115,14 @@ read_env_value() {
     ' "$ENV_FILE"
 }
 
-env_value_count() {
+read_env_assignment_line() {
     local key="$1"
 
     awk -v wanted="$key" '
         {
             line = $0
             sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
             sub(/^[[:space:]]*/, "", line)
             if (line ~ /^export[[:space:]]+/) {
                 sub(/^export[[:space:]]+/, "", line)
@@ -121,6 +134,35 @@ env_value_count() {
             name = substr(line, 1, separator - 1)
             gsub(/[[:space:]]+$/, "", name)
             if (name == wanted) {
+                original = $0
+                sub(/\r$/, "", original)
+            }
+        }
+        END { printf "%s", original }
+    ' "$ENV_FILE"
+}
+
+env_value_count() {
+    local key="$1"
+
+    awk -v wanted="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (separator) {
+                name = substr(line, 1, separator - 1)
+            } else {
+                name = line
+                sub(/[[:space:]]+#.*$/, "", name)
+            }
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
                 count++
             }
         }
@@ -128,40 +170,38 @@ env_value_count() {
     ' "$ENV_FILE"
 }
 
-normalize_env_value() {
-    local value="$1"
-
-    value="${value#"${value%%[![:space:]]*}"}"
-    value="${value%"${value##*[![:space:]]}"}"
-    if [ "${#value}" -ge 2 ]; then
-        case "$value" in
-            \"*\") value="${value:1:${#value}-2}" ;;
-            \'*\') value="${value:1:${#value}-2}" ;;
-        esac
-    fi
-    printf '%s' "$value"
-}
-
-value_is_set() {
-    local value
-    value="$(normalize_env_value "$1")"
-
-    case "$value" in
-        "") return 1 ;;
-        *[![:space:]]*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 credential_is_usable() {
-    local normalized
+    local key="$1"
+    local value="$2"
     local known
-    normalized="$(normalize_env_value "$1")"
-    if ! value_is_set "$normalized"; then
-        return 1
-    fi
+    local suffix
+
+    [ "$(env_value_count "$key")" -eq 1 ] || return 1
+    [ "$(read_env_assignment_line "$key")" = "$key=$value" ] || return 1
+    case "$key" in
+        HERMES_DASHBOARD_BASIC_AUTH_USERNAME)
+            case "$value" in
+                hermes-*) ;;
+                *) return 1 ;;
+            esac
+            suffix="${value#hermes-}"
+            [ "${#suffix}" -eq 16 ] || return 1
+            case "$suffix" in
+                *[!0-9a-f]*) return 1 ;;
+            esac
+            ;;
+        API_SERVER_KEY|HERMES_DASHBOARD_BASIC_AUTH_PASSWORD|HERMES_DASHBOARD_BASIC_AUTH_SECRET)
+            [ "${#value}" -eq 64 ] || return 1
+            case "$value" in
+                *[!0-9a-f]*) return 1 ;;
+            esac
+            ;;
+        *)
+            return 1
+            ;;
+    esac
     for known in "${KNOWN_PUBLIC_CREDENTIAL_VALUES[@]}"; do
-        if [ "$normalized" = "$known" ]; then
+        if [ "$value" = "$known" ]; then
             return 1
         fi
     done
@@ -172,18 +212,22 @@ policy_is_secure() {
     local key="$1"
     local expected="$2"
 
+    [ "$(env_value_count "$key")" -eq 1 ] || return 1
     awk -v wanted="$key" -v expected="$expected" '
         function env_name(line, separator, name) {
             sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
             sub(/^[[:space:]]*/, "", line)
             if (line ~ /^export[[:space:]]+/) {
                 sub(/^export[[:space:]]+/, "", line)
             }
             separator = index(line, "=")
-            if (!separator) {
-                return ""
+            if (separator) {
+                name = substr(line, 1, separator - 1)
+            } else {
+                name = line
+                sub(/[[:space:]]+#.*$/, "", name)
             }
-            name = substr(line, 1, separator - 1)
             gsub(/[[:space:]]+$/, "", name)
             return name
         }
@@ -231,7 +275,7 @@ fi
 if [ ! -f "$ENV_FILE" ]; then
     [ -f "$ENV_TEMPLATE" ] || die "missing credential template: $ENV_TEMPLATE"
     cp "$ENV_TEMPLATE" "$ENV_FILE"
-    log "Created data/.env from docker/hermes-env.example"
+    log "Created $ENV_FILE from docker/hermes-env.example"
 fi
 chmod 600 "$ENV_FILE"
 
@@ -241,8 +285,7 @@ for index in "${!REQUIRED_KEYS[@]}"; do
     key="${REQUIRED_KEYS[$index]}"
     existing="$(read_env_value "$key")"
     if [ "$ROTATE" -eq 0 ] &&
-        [ "$(env_value_count "$key")" -eq 1 ] &&
-        credential_is_usable "$existing"; then
+        credential_is_usable "$key" "$existing"; then
         VALUES["$index"]="$existing"
     else
         VALUES["$index"]="$(generate_value "$key")"
@@ -267,15 +310,18 @@ chmod 600 "$TEMP_FILE"
 awk '
     function env_name(line, separator, name) {
         sub(/\r$/, "", line)
+        sub(/^\xef\xbb\xbf/, "", line)
         sub(/^[[:space:]]*/, "", line)
         if (line ~ /^export[[:space:]]+/) {
             sub(/^export[[:space:]]+/, "", line)
         }
         separator = index(line, "=")
-        if (!separator) {
-            return ""
+        if (separator) {
+            name = substr(line, 1, separator - 1)
+        } else {
+            name = line
+            sub(/[[:space:]]+#.*$/, "", name)
         }
-        name = substr(line, 1, separator - 1)
         gsub(/[[:space:]]+$/, "", name)
         return name
     }

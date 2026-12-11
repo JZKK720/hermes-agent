@@ -21,9 +21,9 @@
 .WHAT IT DOES
     1. Clones JZKK720/hermes-agent (skipped if already cloned)
     2. Generates and validates required local credentials
-    3. Migrates persisted deployment security state with the pinned image
+    3. Migrates the authoritative %USERPROFILE%\.hermes state with the pinned image
     4. Recreates the stack from the fork's GHCR-published image with:
-       docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
+       docker compose -f docker-compose.windows.yml up -d --pull always --force-recreate --remove-orphans
 #>
 
 #Requires -Version 5.1
@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoUrl = 'https://github.com/JZKK720/hermes-agent.git'
 $RepoDir = 'hermes-agent'
-$ComposeFile = 'docker-compose.upstream.yml'
+$ComposeFile = 'docker-compose.windows.yml'
 $RequiredCredentialKeys = @(
     'API_SERVER_KEY',
     'HERMES_DASHBOARD_BASIC_AUTH_USERNAME',
@@ -47,6 +47,19 @@ $KnownPublicCredentialValues = @(
     '28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c'
     'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
 )
+$CredentialPatterns = @{
+    HERMES_DASHBOARD_BASIC_AUTH_USERNAME = '^hermes-[0-9a-f]{16}$'
+    API_SERVER_KEY = '^[0-9a-f]{64}$'
+    HERMES_DASHBOARD_BASIC_AUTH_PASSWORD = '^[0-9a-f]{64}$'
+    HERMES_DASHBOARD_BASIC_AUTH_SECRET = '^[0-9a-f]{64}$'
+}
+$PolicyValues = [ordered]@{
+    WEIXIN_ALLOW_ALL_USERS = '0'
+    GATEWAY_ALLOW_ALL_USERS = 'false'
+    WEIXIN_DM_POLICY = 'disabled'
+    WEIXIN_GROUP_POLICY = 'disabled'
+    WEIXIN_BASE_URL = 'https://ilinkai.weixin.qq.com'
+}
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 function Write-Log  { param([string]$Msg) Write-Host       "[hermes] $Msg" -ForegroundColor Cyan }
@@ -81,44 +94,74 @@ function Get-CurrentPowerShellExecutable {
     Write-Die 'Could not locate the current PowerShell executable.'
 }
 
-function Get-EnvAssignment {
+function Get-EnvDeclaration {
     param([string]$Line)
 
-    if ($Line -match '^\s*(?:export\s+)?([^\s=]+)\s*=(.*)$') {
+    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
         return [pscustomobject]@{
-            Name = $Matches[1].TrimEnd()
+            Name = $Matches[1]
             Value = $Matches[2]
+            Line = $Line
+        }
+    }
+    if ($Line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+#.*)?\s*$') {
+        return [pscustomobject]@{
+            Name = $Matches[1]
+            Value = $null
+            Line = $Line
         }
     }
     return $null
+}
+
+function Get-EnvDeclarations {
+    param(
+        [string[]]$Lines,
+        [string]$Key
+    )
+
+    foreach ($line in $Lines) {
+        $declaration = Get-EnvDeclaration -Line $line
+        if ($declaration -and $declaration.Name -ceq $Key) {
+            $declaration
+        }
+    }
 }
 
 function Assert-RequiredCredentials {
     param([string]$Path)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        Write-Die 'Required credential file data/.env is missing.'
+        Write-Die "Required credential file is missing: $Path"
     }
     $lines = [System.IO.File]::ReadAllLines($Path)
     foreach ($key in $RequiredCredentialKeys) {
-        $values = @(
-            foreach ($line in $lines) {
-                $assignment = Get-EnvAssignment -Line $line
-                if ($assignment -and $assignment.Name -eq $key) {
-                    $value = $assignment.Value.Trim()
-                    if ($value.Length -ge 2 -and
-                        (($value[0] -eq '"' -and $value[$value.Length - 1] -eq '"') -or
-                         ($value[0] -eq "'" -and $value[$value.Length - 1] -eq "'"))) {
-                        $value = $value.Substring(1, $value.Length - 2)
-                    }
-                    $value
-                }
-            }
-        )
-        if ($values.Count -ne 1 -or
-            [string]::IsNullOrWhiteSpace($values[0]) -or
-            $KnownPublicCredentialValues -contains $values[0]) {
-            Write-Die "Required credential $key is missing, duplicated, or unsafe in data/.env"
+        $declarations = @(Get-EnvDeclarations -Lines $lines -Key $key)
+        if ($declarations.Count -ne 1 -or $null -eq $declarations[0].Value) {
+            Write-Die "Required credential $key is missing or duplicated in $Path"
+        }
+        $value = $declarations[0].Value
+        if ($declarations[0].Line -cne "$key=$value" -or
+            -not [regex]::IsMatch($value, $CredentialPatterns[$key]) -or
+            $KnownPublicCredentialValues -contains $value) {
+            Write-Die "Required credential $key is not a canonical generated value in $Path"
+        }
+    }
+}
+
+function Assert-DeploymentPolicy {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Die "Required credential file is missing: $Path"
+    }
+    $lines = [System.IO.File]::ReadAllLines($Path)
+    foreach ($entry in $PolicyValues.GetEnumerator()) {
+        $declarations = @(Get-EnvDeclarations -Lines $lines -Key $entry.Key)
+        if ($declarations.Count -ne 1 -or
+            $declarations[0].Line -cne "$($entry.Key)=$($entry.Value)" -or
+            $declarations[0].Value -cne $entry.Value) {
+            Write-Die "Deployment policy $($entry.Key) is not canonical in $Path"
         }
     }
 }
@@ -162,7 +205,10 @@ if (-not (Test-Path 'docker-compose.yml')) {
 
 # ── Generate and validate required local credentials ───────────────────────────
 $repoRoot = (Get-Location).Path
-$dataDir = Join-Path $repoRoot 'data'
+if (-not $env:USERPROFILE) {
+    Write-Die 'USERPROFILE is not set; the Windows deployment state directory cannot be resolved.'
+}
+$dataDir = Join-Path $env:USERPROFILE '.hermes'
 $envPath = Join-Path $dataDir '.env'
 $secretsGeneratorPath = Join-Path $repoRoot 'docker\generate-secrets.ps1'
 $migrationScriptPath = Join-Path $repoRoot 'docker\migrate-deployment-security.py'
@@ -173,13 +219,31 @@ if (-not (Test-Path -LiteralPath $migrationScriptPath -PathType Leaf)) {
     Write-Die 'Required persisted-state migration docker/migrate-deployment-security.py is missing.'
 }
 
+$legacyDataDir = Join-Path $repoRoot 'data'
+if (-not (Test-Path -LiteralPath $dataDir) -and
+    (Test-Path -LiteralPath $legacyDataDir -PathType Container)) {
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    Get-ChildItem -LiteralPath $legacyDataDir -Force |
+        Copy-Item -Destination $dataDir -Recurse -Force
+    Write-Log "Imported existing repository-local Windows state into $dataDir"
+} else {
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+}
+if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+    $legacyEnvPath = Join-Path $legacyDataDir '.env'
+    if (Test-Path -LiteralPath $legacyEnvPath -PathType Leaf) {
+        Copy-Item -LiteralPath $legacyEnvPath -Destination $envPath
+        Write-Log "Imported the existing Windows credential file into $dataDir"
+    }
+}
 Write-Log 'Generating required deployment credentials ...'
 $powerShellExecutable = Get-CurrentPowerShellExecutable
 Invoke-Native {
     & $powerShellExecutable -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-        -File $secretsGeneratorPath
+        -File $secretsGeneratorPath -DataDir $dataDir
 } -Description 'credential generation'
 Assert-RequiredCredentials -Path $envPath
+Assert-DeploymentPolicy -Path $envPath
 
 # ── Migrate persisted deployment security state ──────────────────────────────
 Write-Log 'Validating and migrating persisted deployment security state ...'
@@ -191,7 +255,7 @@ $env:HERMES_FORK_IMAGE = ''
 try {
     Invoke-Native {
         docker compose -f $ComposeFile run --rm --no-deps --no-TTY `
-            --entrypoint= --volume $migrationVolume hermes-gateway `
+            --entrypoint= --volume $migrationVolume gateway `
             python3 /opt/migrate-deployment-security.py --data-dir /opt/data
     } -Description 'persisted security migration'
 } finally {
@@ -201,6 +265,8 @@ try {
         Remove-Item Env:HERMES_FORK_IMAGE -ErrorAction SilentlyContinue
     }
 }
+Assert-RequiredCredentials -Path $envPath
+Assert-DeploymentPolicy -Path $envPath
 
 # ── Pull + recreate ───────────────────────────────────────────────────────────
 Write-Log "Refreshing the fork's GHCR-published Hermes image and recreating services..."
@@ -211,15 +277,14 @@ Write-Host ''
 Write-Ok  'Hermes-Agent is up!'
 Write-Host ''
 Write-Host '  Web UI              : http://localhost:9119' -ForegroundColor Cyan
-Write-Host '  WeChat gateway      : hermes-gateway (outbound only, no host port)' -ForegroundColor Cyan
-Write-Host '  PostgreSQL          : localhost:5433' -ForegroundColor Cyan
+Write-Host '  WeChat gateway      : gateway (outbound only, no host port)' -ForegroundColor Cyan
 Write-Host ''
-Write-Host '  Interactive CLI     : docker exec -it hermes-web hermes' -ForegroundColor Cyan
+Write-Host '  Interactive CLI     : docker exec -it hermes-dashboard hermes' -ForegroundColor Cyan
 Write-Host '  Connect WeChat      : open http://localhost:9119 -> Channels -> Set up with QR' -ForegroundColor Cyan
-Write-Host '  View logs           : docker compose -f docker-compose.upstream.yml logs -f' -ForegroundColor Cyan
-Write-Host '  Stop all            : docker compose -f docker-compose.upstream.yml down' -ForegroundColor Cyan
+Write-Host '  View logs           : docker compose -f docker-compose.windows.yml logs -f' -ForegroundColor Cyan
+Write-Host '  Stop all            : docker compose -f docker-compose.windows.yml down' -ForegroundColor Cyan
 Write-Host ''
-Write-Warn2 'Config lives in data/config.yaml — edit the model name or settings there.'
-Write-Warn2 'Default model: nemotron-3.5-lightning:30b-a3b — change it in data/config.yaml'
+Write-Warn2 'State and config live in %USERPROFILE%\.hermes; do not use the repository data directory for this lane.'
+Write-Warn2 'Default model: nemotron-3.5-lightning:30b-a3b — change it in %USERPROFILE%\.hermes\config.yaml'
 Write-Warn2 'Vision model: qwen3.8:27b (for image analysis) — pull it with: ollama pull qwen3.8:27b'
 Write-Warn2 'Ollama is reached at http://host.docker.internal:11434 — make sure it is running on the host.'

@@ -38,6 +38,20 @@ KNOWN_PUBLIC_CREDENTIAL_VALUES=(
     28765d337208aa3c0b6671cb1969e8cad9c22d7b7967b21628765d337208aa3c
     'scrypt$16384$8$1$QJMs7wfRIelUP6tXKnzgTg==$d4nrKch8xCpKe5pV5hGK5S+CnJrLLF8idO56e58Tlhw='
 )
+POLICY_KEYS=(
+    WEIXIN_ALLOW_ALL_USERS
+    GATEWAY_ALLOW_ALL_USERS
+    WEIXIN_DM_POLICY
+    WEIXIN_GROUP_POLICY
+    WEIXIN_BASE_URL
+)
+POLICY_VALUES=(
+    0
+    false
+    disabled
+    disabled
+    https://ilinkai.weixin.qq.com
+)
 
 log()  { echo -e "${CYAN}[hermes]${NC} $*"; }
 ok()   { echo -e "${GREEN}[hermes]${NC} $*"; }
@@ -49,6 +63,7 @@ read_env_value() {
         {
             line = $0
             sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
             sub(/^[[:space:]]*/, "", line)
             if (line ~ /^export[[:space:]]+/) {
                 sub(/^export[[:space:]]+/, "", line)
@@ -67,44 +82,16 @@ read_env_value() {
     ' data/.env
 }
 
-value_is_set() {
-    local value="$1"
-    value="${value#"${value%%[![:space:]]*}"}"
-    value="${value%"${value##*[![:space:]]}"}"
-    if [ "${#value}" -ge 2 ]; then
-        case "$value" in
-            \"*\") value="${value:1:${#value}-2}" ;;
-            \'*\') value="${value:1:${#value}-2}" ;;
-        esac
-    fi
-    case "$value" in
-        "") return 1 ;;
-        *[![:space:]]*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-credential_is_safe() {
-    local key="$1"
-    local value="$2"
-    local normalized="$value"
-    local known
-    local count
-
-    normalized="${normalized#"${normalized%%[![:space:]]*}"}"
-    normalized="${normalized%"${normalized##*[![:space:]]}"}"
-    if [ "${#normalized}" -ge 2 ]; then
-        case "$normalized" in
-            \"*\") normalized="${normalized:1:${#normalized}-2}" ;;
-            \'*\') normalized="${normalized:1:${#normalized}-2}" ;;
-        esac
-    fi
-    count="$(awk -v wanted="$key" '
+read_env_assignment_line() {
+    awk -v wanted="$1" '
         {
             line = $0
             sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
             sub(/^[[:space:]]*/, "", line)
-            sub(/^export[[:space:]]+/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
             separator = index(line, "=")
             if (!separator) {
                 next
@@ -112,16 +99,105 @@ credential_is_safe() {
             name = substr(line, 1, separator - 1)
             gsub(/[[:space:]]+$/, "", name)
             if (name == wanted) {
-                matches++
+                original = $0
+                sub(/\r$/, "", original)
             }
         }
-        END { printf "%d", matches }
-    ' data/.env)"
-    [ "$count" -eq 1 ] && value_is_set "$normalized" || return 1
+        END { printf "%s", original }
+    ' data/.env
+}
+
+env_declaration_count() {
+    awk -v wanted="$1" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^\xef\xbb\xbf/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (separator) {
+                name = substr(line, 1, separator - 1)
+            } else {
+                name = line
+                sub(/[[:space:]]+#.*$/, "", name)
+            }
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
+                count++
+            }
+        }
+        END { printf "%d", count }
+    ' data/.env
+}
+
+credential_is_safe() {
+    local key="$1"
+    local value="$2"
+    local known
+    local suffix
+
+    [ "$(env_declaration_count "$key")" -eq 1 ] || return 1
+    [ "$(read_env_assignment_line "$key")" = "$key=$value" ] || return 1
+    case "$key" in
+        HERMES_DASHBOARD_BASIC_AUTH_USERNAME)
+            case "$value" in
+                hermes-*) ;;
+                *) return 1 ;;
+            esac
+            suffix="${value#hermes-}"
+            [ "${#suffix}" -eq 16 ] || return 1
+            case "$suffix" in
+                *[!0-9a-f]*) return 1 ;;
+            esac
+            ;;
+        API_SERVER_KEY|HERMES_DASHBOARD_BASIC_AUTH_PASSWORD|HERMES_DASHBOARD_BASIC_AUTH_SECRET)
+            [ "${#value}" -eq 64 ] || return 1
+            case "$value" in
+                *[!0-9a-f]*) return 1 ;;
+            esac
+            ;;
+        *)
+            return 1
+            ;;
+    esac
     for known in "${KNOWN_PUBLIC_CREDENTIAL_VALUES[@]}"; do
-        [ "$normalized" = "$known" ] && return 1
+        [ "$value" = "$known" ] && return 1
     done
     return 0
+}
+
+policy_is_canonical() {
+    local key="$1"
+    local expected="$2"
+    local value
+
+    [ "$(env_declaration_count "$key")" -eq 1 ] || return 1
+    value="$(read_env_value "$key")"
+    [ "$(read_env_assignment_line "$key")" = "$key=$expected" ] || return 1
+    [ "$value" = "$expected" ]
+}
+
+assert_secure_deployment_env() {
+    local key
+    local index
+
+    for key in \
+        API_SERVER_KEY \
+        HERMES_DASHBOARD_BASIC_AUTH_USERNAME \
+        HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
+        HERMES_DASHBOARD_BASIC_AUTH_SECRET; do
+        if ! credential_is_safe "$key" "$(read_env_value "$key")"; then
+            die "required credential ${key} is missing, duplicated, or noncanonical in data/.env"
+        fi
+    done
+    for index in "${!POLICY_KEYS[@]}"; do
+        if ! policy_is_canonical "${POLICY_KEYS[$index]}" "${POLICY_VALUES[$index]}"; then
+            die "deployment policy ${POLICY_KEYS[$index]} is missing, duplicated, or noncanonical in data/.env"
+        fi
+    done
 }
 
 # ── Preflight checks ──────────────────────────────────────────────────────────
@@ -148,15 +224,7 @@ fi
 # ── Generate required local credentials ───────────────────────────────────────
 bash docker/generate-secrets.sh
 
-for key in \
-    API_SERVER_KEY \
-    HERMES_DASHBOARD_BASIC_AUTH_USERNAME \
-    HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
-    HERMES_DASHBOARD_BASIC_AUTH_SECRET; do
-    if ! credential_is_safe "$key" "$(read_env_value "$key")"; then
-        die "required credential ${key} is missing, duplicated, or unsafe in data/.env"
-    fi
-done
+assert_secure_deployment_env
 
 # ── Migrate persisted deployment security state ──────────────────────────────
 MIGRATION_SCRIPT="$(pwd -P)/docker/migrate-deployment-security.py"
@@ -170,6 +238,7 @@ HERMES_FORK_IMAGE= docker compose -f docker-compose.upstream.yml run --rm --no-d
     --entrypoint "" \
     --volume "$MIGRATION_SCRIPT:/opt/migrate-deployment-security.py:ro" \
     hermes-gateway python3 /opt/migrate-deployment-security.py --data-dir /opt/data
+assert_secure_deployment_env
 
 # ── Pull + recreate ───────────────────────────────────────────────────────────
 log "Refreshing the fork's GHCR-published Hermes image and recreating services..."

@@ -5,9 +5,11 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from io import StringIO
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,10 +23,10 @@ POLICY_VALUES = {
     "WEIXIN_BASE_URL": CANONICAL_URL,
 }
 REQUIRED_CREDENTIALS = {
-    "API_SERVER_KEY": "generated-api-key",
-    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "generated-user",
-    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": "generated-password",
-    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": "generated-secret",
+    "API_SERVER_KEY": "a" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_USERNAME": "hermes-" + "1" * 16,
+    "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD": "b" * 64,
+    "HERMES_DASHBOARD_BASIC_AUTH_SECRET": "c" * 64,
 }
 KNOWN_LEGACY_VALUES = (
     (
@@ -121,10 +123,19 @@ def test_migration_owns_exact_env_policy_and_preserves_unrelated_lines(
         "# retained comment",
         " export WEIXIN_ALLOW_ALL_USERS = true",
         "UNRELATED_SETTING=keep-exactly",
-        " export API_SERVER_KEY = generated-api-key",
-        'HERMES_DASHBOARD_BASIC_AUTH_USERNAME="generated-user"',
-        "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=generated-password",
-        "HERMES_DASHBOARD_BASIC_AUTH_SECRET=generated-secret",
+        f"API_SERVER_KEY={REQUIRED_CREDENTIALS['API_SERVER_KEY']}",
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME="
+            f"{REQUIRED_CREDENTIALS['HERMES_DASHBOARD_BASIC_AUTH_USERNAME']}"
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="
+            f"{REQUIRED_CREDENTIALS['HERMES_DASHBOARD_BASIC_AUTH_PASSWORD']}"
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_SECRET="
+            f"{REQUIRED_CREDENTIALS['HERMES_DASHBOARD_BASIC_AUTH_SECRET']}"
+        ),
         "WEIXIN_DM_POLICY=open",
         "WEIXIN_GROUP_POLICY=allowlist",
         "WEIXIN_BASE_URL=http://127.0.0.1:8000",
@@ -295,11 +306,7 @@ weixin:
     assert config["weixin"]["extra"]["retained_extra"] == "keep-top-weixin"
 
     for dashboard in (config["dashboard"], config["gateway"]["dashboard"]):
-        basic_auth = dashboard["basic_auth"]
-        assert not {"username", "password", "password_hash", "secret"} & set(basic_auth)
-        assert basic_auth
-    assert config["dashboard"]["basic_auth"]["session_ttl_seconds"] == 1234
-    assert config["gateway"]["dashboard"]["basic_auth"]["retained_auth"] == "keep-nested-auth"
+        assert "basic_auth" not in dashboard
 
     migrated = config_path.read_bytes()
     second = _run_migration(data_dir)
@@ -413,6 +420,80 @@ def test_migration_rejects_duplicate_generated_credential(
     assert result.returncode != 0
     assert env_file.read_bytes() == before
     assert "generated credential" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("key", "source_value", "effective_value"),
+    (
+        (
+            "API_SERVER_KEY",
+            f'"{REQUIRED_CREDENTIALS["API_SERVER_KEY"]}"',
+            REQUIRED_CREDENTIALS["API_SERVER_KEY"],
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+            "hermes # old",
+            "hermes",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+            "'admin'",
+            "admin",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+            r'"line\nbreak"',
+            "line\nbreak",
+        ),
+        (
+            "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+            "${PUBLIC_SECRET}",
+            "d" * 64,
+        ),
+    ),
+)
+def test_migration_rejects_noncanonical_runtime_equivalent_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    source_value: str,
+    effective_value: str,
+) -> None:
+    monkeypatch.setenv("PUBLIC_SECRET", "d" * 64)
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    original = env_file.read_text(encoding="utf-8")
+    modified = original.replace(f"{key}={REQUIRED_CREDENTIALS[key]}", f"{key}={source_value}")
+    modified = modified.replace(
+        "WEIXIN_ALLOW_ALL_USERS=0",
+        "WEIXIN_ALLOW_ALL_USERS=1",
+    )
+    env_file.write_text(modified, encoding="utf-8")
+    assert dotenv_values(stream=StringIO(modified))[key] == effective_value
+    before = env_file.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert env_file.read_bytes() == before
+    assert "generated credential" in result.stderr
+
+
+def test_migration_rewrites_bare_policy_declarations(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    env_file = _write_valid_env(data_dir)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8")
+        + "export WEIXIN_BASE_URL # stale declaration\n",
+        encoding="utf-8",
+    )
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    assert lines.count(f"WEIXIN_BASE_URL={CANONICAL_URL}") == 1
+    assert not any(line.startswith("export WEIXIN_BASE_URL") for line in lines)
 
 
 def test_migration_rolls_back_both_files_if_atomic_commit_fails(

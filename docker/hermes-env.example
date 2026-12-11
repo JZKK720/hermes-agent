@@ -1,7 +1,9 @@
-# docker/hermes-env.example — template for data/.env
+# docker/hermes-env.example — template for the active deployment data path
 #
-# Copy to data/.env and fill in your secrets:
+# Repository/upstream lane: copy to data/.env:
 #   cp docker/hermes-env.example data/.env
+# Native Windows lane: the generator writes %USERPROFILE%\.hermes\.env. Do not
+# keep a second active copy under the repository.
 #
 # WeChat (weixin) credentials are auto-populated by the QR onboarding flow
 # in the web dashboard (Channels → WeChat → Set up with QR). You do not
@@ -10,11 +12,15 @@
 # The deployment credentials below are required. Run:
 #   bash docker/generate-secrets.sh
 # or on Windows:
-#   powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1
-# The script creates data/.env, fills missing credentials, enforces the owned
-# secure policy lines below, and preserves unrelated values. Re-run with
+#   powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1 -DataDir "$env:USERPROFILE\.hermes"
+# The script creates the lane's .env, fills missing credentials, enforces the
+# owned secure policy lines below, and preserves unrelated values. Re-run with
 # --rotate/--Rotate only for an intentional credential reset. Other values
 # remain optional for a plain Ollama setup.
+# Owned credentials must be plain, unquoted lowercase values: 64 hex characters
+# for the API/password/signing secrets and hermes- plus 16 lowercase hex
+# characters for the username. Inline comments, whitespace, quotes, escapes,
+# interpolation, duplicates, and known public values are never trusted.
 
 # ── Database ──────────────────────────────────────────────────────────────────
 # PostgreSQL container password. Must match the POSTGRES_PASSWORD used in
@@ -23,7 +29,7 @@
 
 # ── WeChat (weixin) ───────────────────────────────────────────────────────────
 # Do NOT set account credentials manually — the QR onboarding wizard writes
-# them to data/weixin/accounts/<account_id>.json and data/.env automatically.
+# them to <data-dir>/weixin/accounts/<account_id>.json and the active .env.
 # WEIXIN_ACCOUNT_ID=
 # WEIXIN_TOKEN=
 # The deployment generators own the security lines below. Configure an allowlist
@@ -47,7 +53,8 @@ WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
 # ANTHROPIC_API_KEY=
 
 # ── API Server (OpenAI-compatible endpoint on :8642) ──────────────────────────
-# Required deployment credentials — managed only in the gitignored data/.env.
+# Required deployment credentials — managed only in the active gitignored or
+# per-user .env.
 # The secret generators replace empty values without changing unrelated lines.
 API_SERVER_KEY=
 HERMES_DASHBOARD_BASIC_AUTH_USERNAME=
