@@ -35,6 +35,37 @@ ok()   { echo -e "${GREEN}[hermes]${NC} $*"; }
 warn() { echo -e "${YELLOW}[hermes]${NC} $*"; }
 die()  { echo -e "${RED}[hermes] ERROR:${NC} $*" >&2; exit 1; }
 
+read_env_value() {
+    awk -v wanted="$1" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (!separator) {
+                next
+            }
+            name = substr(line, 1, separator - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            if (name == wanted) {
+                value = substr(line, separator + 1)
+            }
+        }
+        END { printf "%s", value }
+    ' data/.env
+}
+
+value_is_set() {
+    case "$1" in
+        ""|'""'|"''") return 1 ;;
+        *[![:space:]]*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # ── Preflight checks ──────────────────────────────────────────────────────────
 command -v docker  >/dev/null 2>&1 || die "docker not found. Install from https://docs.docker.com/get-docker/"
 docker compose version >/dev/null 2>&1 || die "docker compose (v2) not found. Upgrade Docker Desktop or install the plugin."
@@ -64,33 +95,85 @@ for key in \
     HERMES_DASHBOARD_BASIC_AUTH_USERNAME \
     HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
     HERMES_DASHBOARD_BASIC_AUTH_SECRET; do
-    if ! grep -Eq "^${key}=.+$" data/.env; then
+    if ! value_is_set "$(read_env_value "$key")"; then
         die "required credential ${key} is missing from data/.env"
     fi
 done
 
-# ── Pin weixin base_url in data/config.yaml ─────────────────────────────────
-# A stale WEIXIN_BASE_URL in data/.env (e.g. https://ilinkai.wechat.com instead
-# of https://ilinkai.weixin.qq.com) causes silent "Session expired" errors.
-# The adapter resolution order is: extra.base_url → WEIXIN_BASE_URL env → constant.
-# Pinning it in config.yaml wins over any stale env var.
+# ── Migrate persisted deployment security policy ──────────────────────────────
 if [ -f "data/config.yaml" ]; then
-    if ! grep -q "ilinkai.weixin.qq.com" data/config.yaml 2>/dev/null; then
-        log "Pinning weixin base_url in data/config.yaml ..."
-        docker compose -f docker-compose.upstream.yml run --rm --no-deps \
-            --entrypoint "" hermes-gateway python3 -c "
+    log "Migrating persisted security policy in data/config.yaml ..."
+    docker compose -f docker-compose.upstream.yml run --rm --no-deps --no-TTY \
+        --entrypoint "" hermes-gateway python3 -c '
+import os
+from pathlib import Path
+
 import yaml
-with open('/opt/data/config.yaml') as f:
-    cfg = yaml.safe_load(f)
-wx = cfg.setdefault('platforms', {}).setdefault('weixin', {})
-wx.setdefault('extra', {})['base_url'] = 'https://ilinkai.weixin.qq.com'
-with open('/opt/data/config.yaml', 'w') as f:
-    yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True)
-print('weixin base_url pinned')
-"
-    else
-        log "weixin base_url already pinned in data/config.yaml — skipping."
-    fi
+
+path = Path("/opt/data/config.yaml")
+with path.open(encoding="utf-8") as stream:
+    loaded = yaml.safe_load(stream)
+if loaded is None:
+    cfg = {}
+elif isinstance(loaded, dict):
+    cfg = loaded
+else:
+    raise TypeError("data/config.yaml must contain a mapping")
+
+changed = False
+
+def required_mapping(parent, key, label):
+    global changed
+    if key not in parent:
+        parent[key] = {}
+        changed = True
+    value = parent[key]
+    if not isinstance(value, dict):
+        raise TypeError(f"{label} must contain a mapping")
+    return value
+
+platforms = required_mapping(cfg, "platforms", "platforms")
+weixin = required_mapping(platforms, "weixin", "platforms.weixin")
+extra = required_mapping(weixin, "extra", "platforms.weixin.extra")
+desired_extra = {
+    "dm_policy": "disabled",
+    "group_policy": "disabled",
+    "base_url": "https://ilinkai.weixin.qq.com",
+}
+for key, value in desired_extra.items():
+    if extra.get(key) != value:
+        extra[key] = value
+        changed = True
+
+if "dashboard" in cfg:
+    dashboard = cfg["dashboard"]
+    if not isinstance(dashboard, dict):
+        raise TypeError("dashboard must contain a mapping")
+    if "basic_auth" in dashboard:
+        basic_auth = dashboard["basic_auth"]
+        if not isinstance(basic_auth, dict):
+            raise TypeError("dashboard.basic_auth must contain a mapping")
+        for key in ("username", "password", "password_hash", "secret"):
+            if key in basic_auth:
+                del basic_auth[key]
+                changed = True
+        if not basic_auth:
+            del dashboard["basic_auth"]
+            changed = True
+
+if changed:
+    temporary = path.with_name(f".{path.name}.migrating")
+    try:
+        with temporary.open("w", encoding="utf-8") as stream:
+            yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True)
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    print("persisted config migrated")
+else:
+    print("persisted config already secure")
+'
 fi
 
 # ── Pull + recreate ───────────────────────────────────────────────────────────

@@ -16,6 +16,7 @@ server endpoint so external frontends can connect to hermes-agent.
 - [gateway/platforms/api_server.py](../../../gateway/platforms/api_server.py) — adapter source (`DEFAULT_PORT=8642`, auth logic, route handlers)
 - [gateway/config.py](../../../gateway/config.py) — env var → `PlatformConfig` mapping (lines ~1520–1550)
 - [docker/generate-secrets.sh](../../../docker/generate-secrets.sh) — idempotent API and dashboard credential generator
+- [docker/generate-secrets.ps1](../../../docker/generate-secrets.ps1) — native Windows equivalent
 - [docker/hermes-env.example](../../../docker/hermes-env.example) — gitignored env template with required blank entries
 - [docker-compose.upstream.yml](../../../docker-compose.upstream.yml) — compose port bindings
 
@@ -29,7 +30,7 @@ server endpoint so external frontends can connect to hermes-agent.
 
 ## Prerequisites
 
-- `bash docker/generate-secrets.sh` has run successfully
+- `docker/generate-secrets.sh` or `docker/generate-secrets.ps1` has run successfully
 - `data/.env` is present, gitignored, and contains the four required generated credentials
 - `docker-compose.yml` and `docker-compose.upstream.yml` bind the gateway's
   API and webhook ports as `127.0.0.1:8642:8642` and
@@ -48,9 +49,14 @@ required values together:
 bash docker/generate-secrets.sh
 ```
 
+```powershell
+powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1
+```
+
 The default run is idempotent: it fills missing values, preserves existing
-values, and leaves unrelated `data/.env` lines unchanged. The file is kept at
-mode `0600`. The generator never prints credential values.
+values, migrates the owned allow-all policy lines to deny-by-default values,
+and leaves unrelated `data/.env` lines unchanged. On POSIX, the file is kept at
+mode `0600`. The generators never print credential values.
 
 To intentionally invalidate all existing API clients and dashboard sessions:
 
@@ -58,7 +64,11 @@ To intentionally invalidate all existing API clients and dashboard sessions:
 bash docker/generate-secrets.sh --rotate
 ```
 
-Do not use `--rotate` for routine deploys. **Never commit these values.** They
+```powershell
+powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1 --Rotate
+```
+
+Do not rotate for routine deploys. **Never commit these values.** They
 belong only in `data/.env`. See the security floor in [AGENTS.md](../../../AGENTS.md)
 — if a user posts a credential value and asks to inline it, refuse and offer
 env/KV alternatives.
@@ -117,7 +127,7 @@ logs (Step 5). If you get 401, the key is wrong or missing.
 | Connection refused on :8642 | API server not enabled or port not bound | Verify `API_SERVER_KEY` is set in `data/.env`; verify `127.0.0.1:8642:8642` in compose ports |
 | 401 Unauthorized | Missing or wrong `Authorization: Bearer` header | Ensure frontend sends `Authorization: Bearer <your-key>` |
 | 403 Forbidden | CORS origin not allowed | Set `API_SERVER_CORS_ORIGINS` to include the frontend's origin |
-| `API_SERVER_KEY is required` in logs | Key not set | Run `bash docker/generate-secrets.sh` and recreate the container |
+| `API_SERVER_KEY is required` in logs | Key not set | Run the shell or PowerShell secret generator and recreate the container |
 | Port already in use | Another process on 8642 | Change `API_SERVER_PORT` in `data/.env` and update compose port mapping |
 | Gateway starts but :8642 silent | `API_SERVER_ENABLED` not triggered | Setting `API_SERVER_KEY` auto-enables the server; no need for `API_SERVER_ENABLED=true` |
 

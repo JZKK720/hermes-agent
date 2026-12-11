@@ -23,6 +23,10 @@ REQUIRED_CREDENTIALS = (
     "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
     "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
 )
+OWNED_POLICY = {
+    "WEIXIN_ALLOW_ALL_USERS": "0",
+    "GATEWAY_ALLOW_ALL_USERS": "false",
+}
 
 
 def _load_yaml(path: Path):
@@ -187,6 +191,7 @@ def test_generator_preserves_existing_required_values_idempotently(
             "# keep this comment",
             f"{REQUIRED_CREDENTIALS[0]}=existing-api-key",
             "UNRELATED_SETTING=keep-exactly",
+            *(f"{key}={value}" for key, value in OWNED_POLICY.items()),
             *(
                 f"{key}=existing-{index}"
                 for index, key in enumerate(REQUIRED_CREDENTIALS[1:], start=1)
@@ -232,6 +237,7 @@ def test_generator_rotate_replaces_only_owned_key_lines(generator_repo: Path) ->
             f"{key}=old-{index}"
             for index, key in enumerate(REQUIRED_CREDENTIALS)
         ),
+        *(f"{key}={value}" for key, value in OWNED_POLICY.items()),
         "TRAILING_SETTING=still-here",
         "",
     ]
@@ -249,6 +255,7 @@ def test_generator_rotate_replaces_only_owned_key_lines(generator_repo: Path) ->
         line
         for line in env_file.read_text(encoding="utf-8").splitlines()
         if not any(line.startswith(f"{key}=") for key in REQUIRED_CREDENTIALS)
+        and not any(line.startswith(f"{key}=") for key in OWNED_POLICY)
     ]
     assert retained == [
         "# retained comment",

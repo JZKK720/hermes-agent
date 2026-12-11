@@ -13,6 +13,14 @@ REQUIRED_KEYS=(
     HERMES_DASHBOARD_BASIC_AUTH_PASSWORD
     HERMES_DASHBOARD_BASIC_AUTH_SECRET
 )
+POLICY_KEYS=(
+    WEIXIN_ALLOW_ALL_USERS
+    GATEWAY_ALLOW_ALL_USERS
+)
+POLICY_VALUES=(
+    0
+    false
+)
 
 ROTATE=0
 case "${1:-}" in
@@ -91,6 +99,40 @@ value_is_set() {
     esac
 }
 
+policy_is_secure() {
+    local key="$1"
+    local expected="$2"
+
+    awk -v wanted="$key" -v expected="$expected" '
+        function env_name(line, separator, name) {
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*/, "", line)
+            if (line ~ /^export[[:space:]]+/) {
+                sub(/^export[[:space:]]+/, "", line)
+            }
+            separator = index(line, "=")
+            if (!separator) {
+                return ""
+            }
+            name = substr(line, 1, separator - 1)
+            gsub(/[[:space:]]+$/, "", name)
+            return name
+        }
+        {
+            line = $0
+            if (env_name(line) == wanted) {
+                separator = index(line, "=")
+                value = substr(line, separator + 1)
+                count++
+                if (value != expected) {
+                    insecure = 1
+                }
+            }
+        }
+        END { exit !(count == 1 && !insecure) }
+    ' "$ENV_FILE"
+}
+
 generate_value() {
     case "$1" in
         API_SERVER_KEY|HERMES_DASHBOARD_BASIC_AUTH_PASSWORD|HERMES_DASHBOARD_BASIC_AUTH_SECRET)
@@ -134,6 +176,11 @@ for index in "${!REQUIRED_KEYS[@]}"; do
         NEEDS_UPDATE=1
     fi
 done
+for index in "${!POLICY_KEYS[@]}"; do
+    if ! policy_is_secure "${POLICY_KEYS[$index]}" "${POLICY_VALUES[$index]}"; then
+        NEEDS_UPDATE=1
+    fi
+done
 
 if [ "$NEEDS_UPDATE" -eq 0 ]; then
     log "Required credentials already exist; nothing was changed"
@@ -164,7 +211,9 @@ awk '
         if (name != "API_SERVER_KEY" &&
             name != "HERMES_DASHBOARD_BASIC_AUTH_USERNAME" &&
             name != "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" &&
-            name != "HERMES_DASHBOARD_BASIC_AUTH_SECRET") {
+            name != "HERMES_DASHBOARD_BASIC_AUTH_SECRET" &&
+            name != "WEIXIN_ALLOW_ALL_USERS" &&
+            name != "GATEWAY_ALLOW_ALL_USERS") {
             print
         }
     }
@@ -172,6 +221,9 @@ awk '
 
 for index in "${!REQUIRED_KEYS[@]}"; do
     printf '%s=%s\n' "${REQUIRED_KEYS[$index]}" "${VALUES[$index]}" >> "$TEMP_FILE"
+done
+for index in "${!POLICY_KEYS[@]}"; do
+    printf '%s=%s\n' "${POLICY_KEYS[$index]}" "${POLICY_VALUES[$index]}" >> "$TEMP_FILE"
 done
 
 if cmp -s "$TEMP_FILE" "$ENV_FILE"; then
@@ -186,5 +238,5 @@ chmod 600 "$ENV_FILE"
 if [ "$ROTATE" -eq 1 ]; then
     log "Rotated required API and dashboard credentials"
 else
-    log "Generated missing API and dashboard credentials"
+    log "Updated required credentials and secure deployment policy"
 fi

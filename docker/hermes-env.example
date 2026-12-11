@@ -9,9 +9,12 @@
 #
 # The deployment credentials below are required. Run:
 #   bash docker/generate-secrets.sh
-# The script creates data/.env with mode 0600, fills missing credentials, and
-# preserves existing values. Re-run with --rotate only for an intentional reset.
-# Other values remain optional for a plain Ollama setup.
+# or on Windows:
+#   powershell -ExecutionPolicy Bypass -File docker/generate-secrets.ps1
+# The script creates data/.env, fills missing credentials, enforces the owned
+# secure policy lines below, and preserves unrelated values. Re-run with
+# --rotate/--Rotate only for an intentional credential reset. Other values
+# remain optional for a plain Ollama setup.
 
 # ── Database ──────────────────────────────────────────────────────────────────
 # PostgreSQL container password. Must match the POSTGRES_PASSWORD used in
@@ -27,6 +30,7 @@
 # Weixin access is deny-by-default. Configure an allowlist in config.yaml before
 # changing either this flag or the disabled dm/group policies.
 WEIXIN_ALLOW_ALL_USERS=0
+GATEWAY_ALLOW_ALL_USERS=false
 
 # ── Messaging platforms (optional) ────────────────────────────────────────────
 # TELEGRAM_BOT_TOKEN=
@@ -41,7 +45,7 @@ WEIXIN_ALLOW_ALL_USERS=0
 
 # ── API Server (OpenAI-compatible endpoint on :8642) ──────────────────────────
 # Required deployment credentials — managed only in the gitignored data/.env.
-# docker/generate-secrets.sh replaces empty values without changing other lines.
+# The secret generators replace empty values without changing unrelated lines.
 API_SERVER_KEY=
 HERMES_DASHBOARD_BASIC_AUTH_USERNAME=
 HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=
