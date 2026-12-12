@@ -57,21 +57,36 @@ WEIXIN_VALUES = {
     "group_policy": "disabled",
     "base_url": "https://ilinkai.weixin.qq.com",
 }
+API_SERVER_PATHS = (
+    ("platforms", "api_server"),
+    ("gateway", "platforms", "api_server"),
+    ("gateway", "api_server"),
+    ("api_server",),
+)
 LEADING_BLANK_LINES = re.compile(r"(?:[ \t]*(?:\r\n|\n|\r))*")
 OWNED_ENV_KEYS = frozenset((*REQUIRED_CREDENTIAL_KEYS, *POLICY_VALUES.keys()))
+PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+PROFILE_IDENTITY_MARKERS = (
+    "config.yaml",
+    ".env",
+    "SOUL.md",
+    "profile.yaml",
+    "auth.json",
+    "state.db",
+)
 
 
 class MigrationError(Exception):
     pass
 
 
-def _dotenv_bindings(text: str) -> list:
+def _dotenv_bindings(text: str, label: str = "data/.env") -> list:
     body = text.removeprefix("\ufeff")
     bindings = list(parse_stream(StringIO(body)))
     if any(binding.error for binding in bindings):
-        raise MigrationError("data/.env contains invalid dotenv syntax")
+        raise MigrationError(f"{label} contains invalid dotenv syntax")
     if "".join(binding.original.string for binding in bindings) != body:
-        raise MigrationError("data/.env could not be parsed without losing text")
+        raise MigrationError(f"{label} could not be parsed without losing text")
     return bindings
 
 
@@ -157,6 +172,7 @@ def _generated_credential(key: str) -> str:
 def _canonical_credential_values(
     declarations: dict[str, list],
     effective: dict[str, str | None],
+    rotate_credentials: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     values: dict[str, str] = {}
     for key in REQUIRED_CREDENTIAL_KEYS:
@@ -166,7 +182,8 @@ def _canonical_credential_values(
         else:
             value = None
         if (
-            isinstance(value, str)
+            key not in rotate_credentials
+            and isinstance(value, str)
             and CREDENTIAL_PATTERNS[key].fullmatch(value) is not None
             and value not in KNOWN_PUBLIC_CREDENTIAL_VALUES
             and _plain_assignment(bindings[0], key, value, effective)
@@ -184,16 +201,24 @@ def _leading_blank_lines(binding: object) -> str:
     return lead[: line_end + 1] if line_end >= 0 else ""
 
 
-def _migrate_env(text: str) -> str:
-    bindings = _dotenv_bindings(text)
+def _migrate_env(
+    text: str,
+    label: str = "data/.env",
+    rotate_credentials: frozenset[str] = frozenset(),
+) -> str:
+    bindings = _dotenv_bindings(text, label)
     effective = _effective_dotenv_values(text)
     declarations = _declarations(bindings)
-    if _credentials_are_safe(declarations, effective) and _policy_is_canonical(
-        declarations, effective
+    if (
+        not rotate_credentials
+        and _credentials_are_safe(declarations, effective)
+        and _policy_is_canonical(declarations, effective)
     ):
         return text
 
-    credential_values = _canonical_credential_values(declarations, effective)
+    credential_values = _canonical_credential_values(
+        declarations, effective, rotate_credentials
+    )
     retained = []
     for binding in bindings:
         if binding.key in OWNED_ENV_KEYS:
@@ -212,7 +237,7 @@ def _migrate_env(text: str) -> str:
         ]
     )
     output += ending
-    check_bindings = _dotenv_bindings(output)
+    check_bindings = _dotenv_bindings(output, label)
     check_effective = _effective_dotenv_values(output)
     check_declarations = _declarations(check_bindings)
     if not _credentials_are_safe(check_declarations, check_effective):
@@ -220,6 +245,17 @@ def _migrate_env(text: str) -> str:
     if not _policy_is_canonical(check_declarations, check_effective):
         raise MigrationError("deployment policy failed final validation")
     return output
+
+
+def _migrated_api_server_key(text: str, label: str) -> str:
+    value = _effective_dotenv_values(text).get("API_SERVER_KEY")
+    if (
+        not isinstance(value, str)
+        or CREDENTIAL_PATTERNS["API_SERVER_KEY"].fullmatch(value) is None
+        or value in KNOWN_PUBLIC_CREDENTIAL_VALUES
+    ):
+        raise MigrationError(f"{label} failed API server key final validation")
+    return value
 
 
 def _yaml_round_trip() -> YAML:
@@ -275,11 +311,24 @@ def _secure_dashboard(root: MutableMapping, label: str) -> None:
     dashboard.pop("basic_auth", None)
 
 
+def _secure_api_server_shape(shape: MutableMapping, label: str) -> None:
+    shape.pop("key", None)
+    shape.pop("api_key", None)
+    if "extra" in shape:
+        extra = _mapping(shape["extra"], f"{label}.extra")
+        extra.pop("key", None)
+        extra.pop("api_key", None)
+
+
 def _secure_config(config: MutableMapping) -> None:
     for path in WEIXIN_PATHS:
         shape = _existing_shape(config, path)
         if shape is not None:
             _secure_weixin_shape(shape, ".".join(path))
+    for path in API_SERVER_PATHS:
+        shape = _existing_shape(config, path)
+        if shape is not None:
+            _secure_api_server_shape(shape, ".".join(path))
     _secure_allow_all(config)
     _secure_dashboard(config, "")
     gateway = _existing_shape(config, ("gateway",))
@@ -301,6 +350,19 @@ def _config_is_secure(config: MutableMapping) -> bool:
             key in shape and shape[key] != value for key, value in WEIXIN_VALUES.items()
         ):
             return False
+
+    for path in API_SERVER_PATHS:
+        shape = _existing_shape(config, path)
+        if shape is None:
+            continue
+        if "key" in shape or "api_key" in shape:
+            return False
+        if "extra" in shape:
+            extra = shape["extra"]
+            if not isinstance(extra, MutableMapping):
+                return False
+            if "key" in extra or "api_key" in extra:
+                return False
 
     if "allow_all_users" in config and config["allow_all_users"] is not False:
         return False
@@ -325,32 +387,33 @@ def _dashboard_is_secure(root: MutableMapping) -> bool:
     return "basic_auth" not in dashboard
 
 
-def _migrate_yaml(text: str) -> str:
+def _migrate_yaml(text: str, label: str = "data/config.yaml") -> str:
     yaml = _yaml_round_trip()
     try:
         loaded = yaml.load(text)
     except Exception as error:
-        raise MigrationError("data/config.yaml is invalid") from error
+        raise MigrationError(f"{label} is invalid") from error
     if loaded is None:
         config = CommentedMap()
     else:
-        config = _mapping(loaded, "data/config.yaml")
+        config = _mapping(loaded, label)
 
     _secure_config(config)
     if not _config_is_secure(config):
-        raise MigrationError("data/config.yaml could not be secured")
+        raise MigrationError(f"{label} could not be secured")
 
     stream = StringIO()
     yaml.dump(config, stream)
     migrated = stream.getvalue()
     check = yaml.load(migrated)
     if not isinstance(check, MutableMapping) or not _config_is_secure(check):
-        raise MigrationError("data/config.yaml failed final validation")
+        raise MigrationError(f"{label} failed final validation")
     return migrated
 
 
 def _refuse_symlink(path: Path, label: str) -> None:
-    if path.is_symlink():
+    is_junction = getattr(path, "is_junction", None)
+    if path.is_symlink() or (is_junction is not None and is_junction()):
         raise MigrationError(f"refusing symlinked {label}")
 
 
@@ -432,34 +495,110 @@ def _commit_atomically(changes: list[tuple[Path, bytes]]) -> None:
             backup.unlink(missing_ok=True)
 
 
-def migrate(data_dir: Path) -> None:
-    _refuse_symlink(data_dir, "data directory")
-    if not data_dir.is_dir():
-        raise MigrationError("data directory is missing")
+def _profile_has_identity(profile_home: Path) -> bool:
+    return any(
+        (profile_home / marker).is_file() or (profile_home / marker).is_symlink()
+        for marker in PROFILE_IDENTITY_MARKERS
+    )
 
-    env_path = data_dir / ".env"
-    _refuse_symlink(env_path, "data/.env")
+
+def _live_profile_homes(data_dir: Path) -> list[Path]:
+    profiles_dir = data_dir / "profiles"
+    _refuse_symlink(profiles_dir, "profiles directory")
+    if not profiles_dir.exists():
+        return []
+    if not profiles_dir.is_dir():
+        raise MigrationError("profiles path is not a directory")
+    try:
+        entries = sorted(profiles_dir.iterdir())
+    except OSError as error:
+        raise MigrationError("profiles directory could not be enumerated") from error
+
+    homes: list[Path] = []
+    deleted_dir = profiles_dir / ".deleted"
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name == "default":
+            continue
+        has_identity = _profile_has_identity(entry)
+        if PROFILE_ID.fullmatch(entry.name) is None:
+            if has_identity:
+                raise MigrationError(f"refusing invalid profile path {entry.name}")
+            continue
+        if (deleted_dir / entry.name).exists():
+            continue
+        if not entry.is_dir() or not has_identity:
+            continue
+        _refuse_symlink(entry, f"profile directory {entry.name}")
+        homes.append(entry)
+    return homes
+
+
+def _plan_home_changes(
+    home: Path,
+    label: str,
+    used_api_keys: set[str],
+) -> list[tuple[Path, bytes]]:
+    _refuse_symlink(home, f"{label} directory")
+    if not home.is_dir():
+        raise MigrationError(f"{label} directory is missing")
+
+    env_label = f"{label}/.env"
+    env_path = home / ".env"
+    _refuse_symlink(env_path, env_label)
     if env_path.exists() and not env_path.is_file():
-        raise MigrationError("data/.env is not a regular file")
-    original_env = _read_utf8(env_path, "data/.env") if env_path.exists() else ""
-    migrated_env = _migrate_env(original_env)
+        raise MigrationError(f"{env_label} is not a regular file")
+    original_env = _read_utf8(env_path, env_label) if env_path.exists() else ""
+    migrated_env = _migrate_env(original_env, env_label)
+    api_server_key = _migrated_api_server_key(migrated_env, env_label)
+    for _attempt in range(8):
+        if api_server_key not in used_api_keys:
+            break
+        migrated_env = _migrate_env(
+            migrated_env,
+            env_label,
+            rotate_credentials=frozenset({"API_SERVER_KEY"}),
+        )
+        api_server_key = _migrated_api_server_key(migrated_env, env_label)
+    else:
+        raise MigrationError(f"{env_label} could not receive a distinct API server key")
+    used_api_keys.add(api_server_key)
 
-    config_path = data_dir / "config.yaml"
-    _refuse_symlink(config_path, "data/config.yaml")
+    config_label = f"{label}/config.yaml"
+    config_path = home / "config.yaml"
+    _refuse_symlink(config_path, config_label)
     original_config: str | None = None
     migrated_config: str | None = None
     if config_path.exists():
         if not config_path.is_file():
-            raise MigrationError("data/config.yaml is not a regular file")
-        original_config = _read_utf8(config_path, "data/config.yaml")
-        migrated_config = _migrate_yaml(original_config)
+            raise MigrationError(f"{config_label} is not a regular file")
+        original_config = _read_utf8(config_path, config_label)
+        migrated_config = _migrate_yaml(original_config, config_label)
 
-    changes = []
+    changes: list[tuple[Path, bytes]] = []
     env_mode = stat.S_IMODE(env_path.stat().st_mode) if env_path.exists() else 0o600
     if migrated_env != original_env or env_mode != 0o600:
         changes.append((env_path, migrated_env.encode("utf-8")))
     if migrated_config is not None and migrated_config != original_config:
         changes.append((config_path, migrated_config.encode("utf-8")))
+    return changes
+
+
+def migrate(data_dir: Path) -> None:
+    _refuse_symlink(data_dir, "data directory")
+    if not data_dir.is_dir():
+        raise MigrationError("data directory is missing")
+    profile_homes = _live_profile_homes(data_dir)
+    used_api_keys: set[str] = set()
+    changes = _plan_home_changes(data_dir, "data", used_api_keys)
+    changes.extend(
+        change
+        for profile_home in profile_homes
+        for change in _plan_home_changes(
+            profile_home,
+            f"data/profiles/{profile_home.name}",
+            used_api_keys,
+        )
+    )
     if changes:
         _commit_atomically(changes)
 

@@ -686,3 +686,365 @@ def test_migration_replaces_only_owned_multiline_binding(
         r"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=[0-9a-f]{64}",
         password_lines[0],
     )
+
+
+def test_migration_secures_live_named_profile_state_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    root_config = data_dir / "config.yaml"
+    root_config.write_text(
+        "gateway:\n  allow_all_users: true\n",
+        encoding="utf-8",
+    )
+
+    profile_dir = data_dir / "profiles" / "worker"
+    profile_env = _write_valid_env(profile_dir)
+    profile_env.write_text(
+        profile_env.read_text(encoding="utf-8")
+        .replace(
+            REQUIRED_CREDENTIALS["API_SERVER_KEY"],
+            "3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb",
+        )
+        .replace("WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"),
+        encoding="utf-8",
+    )
+    profile_config = profile_dir / "config.yaml"
+    profile_config.write_text(
+        (
+            "allow_all_users: true\n"
+            "weixin:\n"
+            "  dm_policy: open\n"
+            "  group_policy: open\n"
+            "  base_url: http://127.0.0.1:8000\n"
+            "platforms:\n"
+            "  api_server:\n"
+            "    api_key: public-profile-api-key\n"
+            "    extra:\n"
+            "      key: public-profile-api-key\n"
+            "      retained: keep-api-server\n"
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    for env_path in (root_env, profile_env):
+        assignments = _env_assignments(env_path)
+        for key, value in POLICY_VALUES.items():
+            assert assignments[key] == [value]
+        assert len(assignments["API_SERVER_KEY"]) == 1
+        assert re.fullmatch(r"[0-9a-f]{64}", assignments["API_SERVER_KEY"][0])
+    assert (
+        _env_assignments(profile_env)["API_SERVER_KEY"][0]
+        != "3f0d6858ecbec71417f5907d78d2f6c2618e7f57d89c4ebc6e6a71efeb5bc5cb"
+    )
+    for config_path in (root_config, profile_config):
+        config = _yaml_load(config_path)
+        assert config.get("allow_all_users", False) is False
+        assert config.get("gateway", {}).get("allow_all_users", False) is False
+        if "weixin" in config:
+            assert config["weixin"]["dm_policy"] == "disabled"
+            assert config["weixin"]["group_policy"] == "disabled"
+            assert config["weixin"]["base_url"] == CANONICAL_URL
+        if "platforms" in config and "api_server" in config["platforms"]:
+            assert "api_key" not in config["platforms"]["api_server"]
+            assert "key" not in config["platforms"]["api_server"]["extra"]
+            assert (
+                config["platforms"]["api_server"]["extra"]["retained"]
+                == "keep-api-server"
+            )
+
+    migrated = {
+        path: path.read_bytes()
+        for path in (root_env, root_config, profile_env, profile_config)
+    }
+    second = _run_migration(data_dir)
+    assert second.returncode == 0, second.stderr
+    assert all(path.read_bytes() == contents for path, contents in migrated.items())
+
+
+def test_migration_rotates_reused_api_keys_across_live_homes(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    profile_envs = [
+        _write_valid_env(data_dir / "profiles" / name) for name in ("alpha", "beta")
+    ]
+    homes = (root_env, *profile_envs)
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    keys = [_env_assignments(path)["API_SERVER_KEY"][0] for path in homes]
+    assert len(set(keys)) == len(keys)
+    assert keys[0] == REQUIRED_CREDENTIALS["API_SERVER_KEY"]
+    assert all(key != REQUIRED_CREDENTIALS["API_SERVER_KEY"] for key in keys[1:])
+    stable = {path: path.read_bytes() for path in homes}
+
+    second = _run_migration(data_dir)
+    assert second.returncode == 0, second.stderr
+    assert all(path.read_bytes() == contents for path, contents in stable.items())
+
+
+@pytest.mark.parametrize(
+    "shape_path",
+    (
+        ("platforms", "api_server"),
+        ("gateway", "platforms", "api_server"),
+        ("gateway", "api_server"),
+        ("api_server",),
+    ),
+)
+def test_migration_removes_every_api_server_key_alias(
+    tmp_path: Path,
+    shape_path: tuple[str, ...],
+) -> None:
+    data_dir = tmp_path / "data"
+    _write_valid_env(data_dir)
+    config: dict = {}
+    parent = config
+    for part in shape_path[:-1]:
+        parent = parent.setdefault(part, {})
+    parent[shape_path[-1]] = {
+        "key": "public-direct-key",
+        "api_key": "public-typed-key",
+        "extra": {
+            "key": "public-extra-key",
+            "api_key": "public-extra-api-key",
+            "retained": "keep-api-server",
+        },
+    }
+    yaml = YAML()
+    config_path = data_dir / "config.yaml"
+    with config_path.open("w", encoding="utf-8") as stream:
+        yaml.dump(config, stream)
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    migrated = _yaml_load(config_path)
+    shape = migrated
+    for part in shape_path:
+        shape = shape[part]
+    assert "key" not in shape
+    assert "api_key" not in shape
+    assert shape["extra"] == {"retained": "keep-api-server"}
+
+
+def test_migration_rejects_invalid_profile_state_before_writing_any_home(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    profile_dir = data_dir / "profiles" / "worker"
+    profile_env = _write_valid_env(profile_dir)
+    profile_config = profile_dir / "config.yaml"
+    profile_config.write_text(
+        "platforms:\n  weixin: scalar-is-invalid\n",
+        encoding="utf-8",
+    )
+    before = {
+        path: path.read_bytes() for path in (root_env, profile_env, profile_config)
+    }
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert all(path.read_bytes() == contents for path, contents in before.items())
+
+
+def test_migration_generates_env_for_identity_only_live_profile(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _write_valid_env(data_dir)
+    profile_dir = data_dir / "profiles" / "worker"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "state.db").write_bytes(b"identity")
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    profile_env = profile_dir / ".env"
+    assert profile_env.is_file()
+    assignments = _env_assignments(profile_env)
+    for key in REQUIRED_CREDENTIALS:
+        assert len(assignments[key]) == 1
+    for key, value in POLICY_VALUES.items():
+        assert assignments[key] == [value]
+
+
+def test_migration_rejects_invalid_live_profile_path_before_writing_root(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    root_before = root_env.read_bytes()
+    profile_dir = data_dir / "profiles" / "not.valid"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "state.db").write_bytes(b"identity")
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert root_env.read_bytes() == root_before
+
+
+def test_migration_rejects_non_directory_profiles_path_before_writing_root(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    root_before = root_env.read_bytes()
+    (data_dir / "profiles").write_text("not-a-directory\n", encoding="utf-8")
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert root_env.read_bytes() == root_before
+
+
+@pytest.mark.platforms("posix")
+@pytest.mark.parametrize("symlink_kind", ("profile", "env", "config"))
+def test_migration_rejects_live_profile_symlinks_before_writing_root(
+    tmp_path: Path,
+    symlink_kind: str,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    root_before = root_env.read_bytes()
+    profiles_dir = data_dir / "profiles"
+    profiles_dir.mkdir()
+    external = tmp_path / "external"
+
+    if symlink_kind == "profile":
+        _write_valid_env(external)
+        (profiles_dir / "worker").symlink_to(external, target_is_directory=True)
+        outside_before = (external / ".env").read_bytes()
+    else:
+        profile_dir = profiles_dir / "worker"
+        profile_dir.mkdir()
+        if symlink_kind == "env":
+            external.write_text(
+                (data_dir / ".env").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (profile_dir / ".env").symlink_to(external)
+        else:
+            _write_valid_env(profile_dir)
+            external.write_text("weixin:\n  dm_policy: open\n", encoding="utf-8")
+            (profile_dir / "config.yaml").symlink_to(external)
+        outside_before = external.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode != 0
+    assert root_env.read_bytes() == root_before
+    if symlink_kind == "profile":
+        assert (external / ".env").read_bytes() == outside_before
+    else:
+        assert external.read_bytes() == outside_before
+
+
+def test_migration_ignores_tombstoned_profile_state(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _write_valid_env(data_dir)
+    profile_dir = data_dir / "profiles" / "deleted-worker"
+    profile_env = _write_valid_env(profile_dir)
+    profile_env.write_text(
+        profile_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    tombstone_dir = data_dir / "profiles" / ".deleted"
+    tombstone_dir.mkdir()
+    (tombstone_dir / profile_dir.name).write_text("deleted\n", encoding="utf-8")
+    before = profile_env.read_bytes()
+
+    result = _run_migration(data_dir)
+
+    assert result.returncode == 0, result.stderr
+    assert profile_env.read_bytes() == before
+
+
+def test_migration_rolls_back_every_home_if_atomic_commit_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "data"
+    root_env = _write_valid_env(data_dir)
+    root_env.write_text(
+        root_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    root_config = data_dir / "config.yaml"
+    root_config.write_text("allow_all_users: true\n", encoding="utf-8")
+    profile_dir = data_dir / "profiles" / "worker"
+    profile_env = _write_valid_env(profile_dir)
+    profile_env.write_text(
+        profile_env.read_text(encoding="utf-8").replace(
+            "WEIXIN_ALLOW_ALL_USERS=0", "WEIXIN_ALLOW_ALL_USERS=1"
+        ),
+        encoding="utf-8",
+    )
+    profile_config = profile_dir / "config.yaml"
+    profile_config.write_text(
+        "weixin:\n  extra:\n    dm_policy: open\n",
+        encoding="utf-8",
+    )
+    changed_paths = (root_env, root_config, profile_env, profile_config)
+    before = {path: path.read_bytes() for path in changed_paths}
+    migration = _migration_module()
+    real_replace = migration.os.replace
+    replace_count = 0
+
+    def fail_third_replace(source, destination):
+        nonlocal replace_count
+        replace_count += 1
+        if replace_count == 3:
+            raise OSError("simulated third-file failure")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(migration.os, "replace", fail_third_replace)
+
+    with pytest.raises(migration.MigrationError):
+        migration.migrate(data_dir)
+
+    assert replace_count >= 4
+    assert all(path.read_bytes() == contents for path, contents in before.items())
+    assert not list(data_dir.rglob(".*.migration.*"))
