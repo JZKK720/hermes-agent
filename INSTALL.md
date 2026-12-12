@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/de
 
 The script clones the repo, seeds `data/.env`, and recreates all services from
 the fork's GHCR-published
-`ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`
+`ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664`
 image pin with `docker-compose.upstream.yml`. Every `up` runs the one-shot
 `security-migrate` service first and starts web/gateway only after that service
 has generated or validated the deployment credentials and migrated persisted
@@ -332,11 +332,11 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 
 ### Pull fails resolving the pinned fork image
 
-The default reference is `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
+The default reference is `ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664`. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
 
 ```bash
 docker login ghcr.io
-docker pull ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a
+docker pull ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 

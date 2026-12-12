@@ -20,7 +20,7 @@ without losing runtime state.
 4. Preserve local state. Never delete `data/.env`, `data/config.yaml`, `data/memories/`, `data/sessions/`, or the PostgreSQL volume unless the user explicitly asks.
 5. Keep `HERMES_FORK_IMAGE` unset for the routine default. The Compose default
    is
-   `ghcr.io/jzkk720/hermes-agent:sha-251d267@sha256:a7bc6e57af887845da86f1fcc1564ecce6eb51f3d01d4b3b88bb74a7b21f204a`.
+   `ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664`.
    `HERMES_FORK_IMAGE=docker.io/nousresearch/hermes-agent:latest` is an
    explicit override-only path for an intentional Docker Hub comparison, not
    the default.
