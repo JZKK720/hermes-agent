@@ -639,11 +639,10 @@ def test_migration_removes_quoted_key_override_and_keeps_unrelated_multiline_val
 @pytest.mark.platforms("posix")
 def test_migration_restricts_existing_env_permissions(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    env_file = data_dir / ".env"
-    env_file.write_text(_canonical_env(), encoding="utf-8")
+    env_file = _write_valid_env(data_dir)
     env_file.chmod(0o644)
 
+    migration = _migration_module()
     migration.migrate(data_dir)
 
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600

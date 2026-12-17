@@ -57,7 +57,7 @@ x-hermes-common: &hermes-common
 
 services:
   security-migrate:
-    image: ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664}
     pull_policy: always
     restart: "no"
     entrypoint: []
@@ -128,6 +128,7 @@ services:
     # argv exactly as the image expects (a shell wrapper hides it — see the hermes-web note).
     command: ["gateway", "run"]
     environment:
+      - API_SERVER_ENABLED=true
       - API_SERVER_HOST=0.0.0.0
       - API_SERVER_CORS_ORIGINS=http://localhost:8788,http://host.docker.internal:8788
       - GATEWAY_ALLOW_ALL_USERS=false

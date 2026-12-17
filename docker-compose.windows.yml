@@ -19,7 +19,7 @@
 #
 services:
   security-migrate:
-    image: ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664}
     pull_policy: always
     restart: "no"
     entrypoint: []
@@ -45,6 +45,7 @@ services:
       - path: ${USERPROFILE}/.hermes/.env
         required: true
     environment:
+      - API_SERVER_ENABLED=true
       - HERMES_UID=10000
       - HERMES_GID=10000
       - HERMES_HOME=/opt/data

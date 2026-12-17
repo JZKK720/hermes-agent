@@ -10,7 +10,6 @@ applyTo:
   - "data/config.yaml"
   - "INSTALL.md"
   - "gateway/platforms/weixin_qr_session.py"
-  - "plugins/platforms/weixin/adapter.py"
 ---
 
 # Fork Sync Update & Fix
@@ -47,6 +46,11 @@ PostgreSQL volume. The workflow publishes newer images from `main`, but a new
 publication does not advance the deployment pin. An `HERMES_FORK_IMAGE`
 mutable `latest` override is explicit image-testing behavior, not the routine
 sync target.
+
+The v1.0-era runtime installs the official `weixin` adapter from the
+upstream catalog at boot. The fork still bakes its dashboard QR session flow
+in `gateway/platforms/weixin_qr_session.py`; there is no bundled
+`plugins/platforms/weixin/adapter.py` to preserve during future syncs.
 
 ## Step 3 — Pin weixin base_url in data/config.yaml
 
@@ -184,7 +188,7 @@ logs `unable to connect ... tcp forward from 0.0.0.0:8642`. Stop it with
 > `version` reading `unknown` is **not** "fine" — it means the image shipped a
 > commit-only install stamp, so `requires_hermes` plugin gates fail open. The
 > fix landed in `fork-ghcr-publish.yml` (PR #6), so a rebuilt image reports the
-> base release instead (`0.23.1+2030.g<sha>`). If you still see `unknown`, the
+> base release instead (for this sync, `1.0.6+<distance>.g<sha>`). If you still see `unknown`, the
 > image predates that fix — rebuild it, don't accept it.
 
 > A gateway reporting `DEGRADED` with `weixin: WEIXIN_TOKEN is required` is not a

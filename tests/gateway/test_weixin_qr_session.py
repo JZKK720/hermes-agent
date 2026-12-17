@@ -109,18 +109,17 @@ class TestWeixinQRSessionManagerBackgroundTask:
                 }
             )
 
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.__aexit__.return_value = False
         with patch(
-            "plugins.platforms.weixin.adapter._api_get", new_callable=AsyncMock
+            "gateway.platforms.weixin_qr_session._api_get", new_callable=AsyncMock
         ) as api_get_mock, \
-             patch("plugins.platforms.weixin.adapter.AIOHTTP_AVAILABLE", True), \
-             patch("plugins.platforms.weixin.adapter.aiohttp.ClientSession", create=True) as session_cls, \
-             patch("plugins.platforms.weixin.adapter.save_weixin_account", side_effect=fake_save), \
+             patch("gateway.platforms.weixin_qr_session.AIOHTTP_AVAILABLE", True), \
+             patch("gateway.platforms.weixin_qr_session._new_session", return_value=session), \
+             patch("gateway.platforms.weixin_qr_session.save_weixin_account", side_effect=fake_save), \
              patch("gateway.platforms.weixin_qr_session._POLL_INTERVAL_SECONDS", 0.01):
             api_get_mock.side_effect = [qr_response, confirmed_response]
-            session = AsyncMock()
-            session.__aenter__.return_value = session
-            session.__aexit__.return_value = False
-            session_cls.return_value = session
 
             result = manager.start_session(str(tmp_path), timeout_seconds=30)
             session_id = result["session_id"]
@@ -145,16 +144,15 @@ class TestWeixinQRSessionManagerBackgroundTask:
         manager = WeixinQRSessionManager()
         manager.set_event_loop(asyncio.get_event_loop())
 
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.__aexit__.return_value = False
         with patch(
-            "plugins.platforms.weixin.adapter._api_get", new_callable=AsyncMock
+            "gateway.platforms.weixin_qr_session._api_get", new_callable=AsyncMock
         ) as api_get_mock, \
-             patch("plugins.platforms.weixin.adapter.AIOHTTP_AVAILABLE", True), \
-             patch("plugins.platforms.weixin.adapter.aiohttp.ClientSession", create=True) as session_cls:
+             patch("gateway.platforms.weixin_qr_session.AIOHTTP_AVAILABLE", True), \
+             patch("gateway.platforms.weixin_qr_session._new_session", return_value=session):
             api_get_mock.side_effect = RuntimeError("iLink HTTP 500")
-            session = AsyncMock()
-            session.__aenter__.return_value = session
-            session.__aexit__.return_value = False
-            session_cls.return_value = session
 
             result = manager.start_session(str(tmp_path), timeout_seconds=30)
             session_id = result["session_id"]
@@ -177,20 +175,18 @@ class TestWeixinQRSessionManagerBackgroundTask:
         refreshed_qr = _make_qr_response("qr-2", "https://example.com/qr-2")
         confirmed = _make_confirmed_response()
 
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.__aexit__.return_value = False
         with patch(
-            "plugins.platforms.weixin.adapter._api_get", new_callable=AsyncMock
+            "gateway.platforms.weixin_qr_session._api_get", new_callable=AsyncMock
         ) as api_get_mock, \
-             patch("plugins.platforms.weixin.adapter.AIOHTTP_AVAILABLE", True), \
-             patch("plugins.platforms.weixin.adapter.aiohttp.ClientSession", create=True) as session_cls, \
-             patch("plugins.platforms.weixin.adapter.save_weixin_account"), \
+             patch("gateway.platforms.weixin_qr_session.AIOHTTP_AVAILABLE", True), \
+             patch("gateway.platforms.weixin_qr_session._new_session", return_value=session), \
+             patch("gateway.platforms.weixin_qr_session.save_weixin_account"), \
              patch("gateway.platforms.weixin_qr_session._POLL_INTERVAL_SECONDS", 0.01):
             # QR fetch, then expired, then refresh QR fetch, then confirmed.
             api_get_mock.side_effect = [first_qr, expired, refreshed_qr, confirmed]
-            session = AsyncMock()
-            session.__aenter__.return_value = session
-            session.__aexit__.return_value = False
-            session_cls.return_value = session
-
             result = manager.start_session(str(tmp_path), timeout_seconds=30)
             session_id = result["session_id"]
 
@@ -209,20 +205,18 @@ class TestWeixinQRSessionManagerBackgroundTask:
         qr = _make_qr_response()
         expired = {"status": "expired"}
 
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.__aexit__.return_value = False
         with patch(
-            "plugins.platforms.weixin.adapter._api_get", new_callable=AsyncMock
+            "gateway.platforms.weixin_qr_session._api_get", new_callable=AsyncMock
         ) as api_get_mock, \
-             patch("plugins.platforms.weixin.adapter.AIOHTTP_AVAILABLE", True), \
-             patch("plugins.platforms.weixin.adapter.aiohttp.ClientSession", create=True) as session_cls, \
+             patch("gateway.platforms.weixin_qr_session.AIOHTTP_AVAILABLE", True), \
+             patch("gateway.platforms.weixin_qr_session._new_session", return_value=session), \
              patch("gateway.platforms.weixin_qr_session._POLL_INTERVAL_SECONDS", 0.01), \
              patch("gateway.platforms.weixin_qr_session._MAX_QR_REFRESHES", 2):
             # Initial fetch, then expired×2 (refreshes), then expired again (gives up).
             api_get_mock.side_effect = [qr, expired, qr, expired, qr, expired]
-            session = AsyncMock()
-            session.__aenter__.return_value = session
-            session.__aexit__.return_value = False
-            session_cls.return_value = session
-
             result = manager.start_session(str(tmp_path), timeout_seconds=30)
             session_id = result["session_id"]
 

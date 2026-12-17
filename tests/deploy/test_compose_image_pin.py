@@ -9,9 +9,14 @@ EXPECTED = (
     "@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664"
 )
 COMPOSE_HERMES_SERVICES = (
-    ("docker-compose.yml", ("hermes-web", "hermes-gateway")),
-    ("docker-compose.upstream.yml", ("hermes-web", "hermes-gateway")),
-    ("docker-compose.windows.yml", ("gateway", "dashboard")),
+    ("docker-compose.yml", ("security-migrate", "hermes-web", "hermes-gateway")),
+    ("docker-compose.upstream.yml", ("security-migrate", "hermes-web", "hermes-gateway")),
+    ("docker-compose.windows.yml", ("security-migrate", "gateway", "dashboard")),
+)
+COMPOSE_GATEWAY_SERVICES = (
+    ("docker-compose.yml", "hermes-gateway"),
+    ("docker-compose.upstream.yml", "hermes-gateway"),
+    ("docker-compose.windows.yml", "gateway"),
 )
 WEB_HEALTHCHECK_COMPOSE_FILES = (
     "docker-compose.yml",
@@ -36,6 +41,31 @@ def test_all_compose_lanes_pin_same_hermes_digest() -> None:
             assert resolved == EXPECTED, (
                 f"{name}:{service_name} resolves to {resolved!r}, expected {EXPECTED!r}"
             )
+
+
+def test_all_hermes_services_honor_the_same_image_override() -> None:
+    yaml = YAML(typ="safe")
+
+    for name, hermes_services in COMPOSE_HERMES_SERVICES:
+        services = yaml.load((ROOT / name).read_text(encoding="utf-8"))["services"]
+
+        for service_name in hermes_services:
+            image = services[service_name].get("image")
+            assert image == "${HERMES_FORK_IMAGE:-" + EXPECTED + "}", (
+                f"{name}:{service_name} does not resolve HERMES_FORK_IMAGE consistently"
+            )
+
+
+def test_all_gateway_lanes_enable_the_v1_api_server() -> None:
+    yaml = YAML(typ="safe")
+
+    for name, service_name in COMPOSE_GATEWAY_SERVICES:
+        services = yaml.load((ROOT / name).read_text(encoding="utf-8"))["services"]
+        environment = services[service_name].get("environment", [])
+
+        assert "API_SERVER_ENABLED=true" in environment, (
+            f"{name}:{service_name} does not explicitly enable the v1 API server"
+        )
 
 
 def test_web_healthcheck_probes_local_health_endpoint() -> None:

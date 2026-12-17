@@ -132,6 +132,13 @@ def test_tracked_dashboard_config_has_no_static_credentials() -> None:
     )
 
 
+def test_deployment_template_uses_current_config_schema() -> None:
+    template = _load_yaml(ROOT / "docker" / "hermes-config.yaml")
+    upstream_example = _load_yaml(ROOT / "cli-config.yaml.example")
+
+    assert template["_config_version"] == upstream_example["_config_version"]
+
+
 @pytest.mark.parametrize("name", COMPOSE_FILES)
 def test_compose_has_no_global_allow_all_default(name: str) -> None:
     compose = _load_yaml(ROOT / name)
@@ -199,7 +206,7 @@ def test_compose_security_migrate_is_an_exact_pinned_one_shot(name: str) -> None
         "${USERPROFILE}/.hermes" if name == "docker-compose.windows.yml" else "./data"
     )
 
-    assert service["image"] == PINNED_IMAGE
+    assert service["image"] == f"${{HERMES_FORK_IMAGE:-{PINNED_IMAGE}}}"
     assert service["pull_policy"] == "always"
     assert service["restart"] == "no"
     assert f"{data_path}:/opt/data" in service["volumes"]

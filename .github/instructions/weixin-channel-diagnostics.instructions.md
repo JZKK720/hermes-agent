@@ -2,7 +2,6 @@
 description: "Use when diagnosing why the WeChat (weixin) channel is not connecting, why the gateway logs 'Session expired; pausing for 10 minutes', why the dashboard shows weixin as disconnected/error, or when the user needs to re-scan the QR code after token expiry. Covers the iLink Bot API base URL, errcode=-14 session expiry, QR re-login via dashboard or CLI, and data/.env credential checks."
 name: "Weixin Channel Diagnostics"
 applyTo:
-  - "gateway/platforms/weixin.py"
   - "gateway/platforms/weixin_qr_session.py"
   - "docker/hermes-config.yaml"
   - "docker-compose.upstream.yml"
@@ -18,6 +17,11 @@ The weixin platform connects Hermes to personal WeChat via Tencent's
 or webhook needed. Most connection failures trace to one of three
 causes: wrong base URL, expired session token, or missing/incorrect
 env vars.
+
+From Hermes v1.0 onward, the runtime adapter is the official catalog plugin.
+This fork owns only the browser QR onboarding bridge in
+`gateway/platforms/weixin_qr_session.py`; do not look for or restore a bundled
+`plugins/platforms/weixin/adapter.py`.
 
 ## Quick triage (run in this order)
 
@@ -58,10 +62,10 @@ docker exec hermes-gateway sed -i 's|ilinkai.wechat.com|ilinkai.weixin.qq.com|' 
 docker restart hermes-gateway
 ```
 
-The adapter's built-in default is correct
-(`ILINK_BASE_URL = "https://ilinkai.weixin.qq.com"` in
-`gateway/platforms/weixin.py`), so the simplest fix is to **remove** the
-`WEIXIN_BASE_URL` line from `.env` entirely and let the default apply.
+The official plugin and the fork's QR bridge use
+`https://ilinkai.weixin.qq.com` as the canonical default, so the simplest fix
+is to **remove** a stale `WEIXIN_BASE_URL` line from `.env` and keep the
+mounted `config.yaml` pin.
 
 ### 2. Session expired (`errcode=-14`)
 

@@ -108,8 +108,9 @@ See [api-gateway-ports.instructions.md](api-gateway-ports.instructions.md)
 for the full port/env var reference. Security-specific rules:
 
 - **Key required to enable**: the server refuses to start without
-  `API_SERVER_KEY`. Setting the key auto-enables the server
-  (`API_SERVER_ENABLED=true` is not needed).
+  `API_SERVER_KEY`. Every Compose lane also sets
+  `API_SERVER_ENABLED=true` explicitly to match the v1.0 runtime contract;
+  do not rely on the key alone to preserve that behavior across releases.
 - **Key required even on loopback**: unlike the dashboard, the API server
   requires a key regardless of bind address.
 - **Never commit the key**: it goes in `data/.env` (gitignored) only.

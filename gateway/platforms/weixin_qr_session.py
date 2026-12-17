@@ -5,10 +5,10 @@ Mirrors the Telegram onboarding pattern in ``hermes_cli/web_server.py``:
 an in-memory dict of active QR sessions, each backed by a background
 asyncio task that polls Tencent's iLink Bot API for scan status.
 
-The CLI wizard (``gateway/platforms/weixin.py::qr_login``) remains the
-canonical interactive path. This module exposes the same iLink flow as
-start/poll/cancel primitives so the dashboard can render a "Set up with
-QR" button that works entirely in the browser — no TTY required.
+The official out-of-tree Weixin plugin owns the terminal wizard and live
+adapter. This module exposes the same iLink QR flow as start/poll/cancel
+primitives for the fork's dashboard, without importing the plugin back
+into core.
 
 Design notes:
 - Sessions are process-global and short-lived (default 8 min).
@@ -27,14 +27,29 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
+import json
 import logging
-import secrets
+import ssl
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
+
+from gateway.platforms.base import gateway_trust_env
+from hermes_constants import mkdir_under_hermes_home
+from utils import atomic_json_write
+
+try:
+    import aiohttp
+except ImportError:
+    aiohttp = None  # type: ignore[assignment]
+
+AIOHTTP_AVAILABLE = aiohttp is not None
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +59,99 @@ DEFAULT_SESSION_TIMEOUT_SECONDS = 480
 _POLL_INTERVAL_SECONDS = 1.0
 # Max QR refreshes before giving up (matches CLI wizard).
 _MAX_QR_REFRESHES = 3
-# Canonical iLink base URL — used as fallback in _normalise_ilink_base_url
-# when the weixin adapter module is not yet imported.
-_CANONICAL_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com"
+ILINK_BASE_URL = "https://ilinkai.weixin.qq.com"
+EP_GET_BOT_QR = "ilink/bot/get_bot_qrcode"
+EP_GET_QR_STATUS = "ilink/bot/get_qrcode_status"
+ILINK_APP_ID = "bot"
+ILINK_APP_CLIENT_VERSION = (2 << 16) | (2 << 8)
+QR_TIMEOUT_MS = 35_000
+
+
+def _new_session(**kwargs: Any) -> Any:
+    """Create the QR client's TLS-aware aiohttp session."""
+    if aiohttp is None:
+        raise RuntimeError("aiohttp is required for Weixin QR login")
+    connector = _make_ssl_connector()
+    if connector is not None:
+        kwargs.setdefault("connector", connector)
+    return aiohttp.ClientSession(trust_env=gateway_trust_env(), **kwargs)
+
+
+def _make_ssl_connector() -> Any:
+    """Use the same certifi-backed TLS shape as the official adapter."""
+    if aiohttp is None:
+        return None
+    try:
+        from agent.ssl_verify import certifi_bundle_path
+
+        cafile = certifi_bundle_path()
+    except ImportError:
+        return None
+    if not cafile:
+        return None
+    return aiohttp.TCPConnector(
+        ssl=ssl.create_default_context(cafile=cafile),
+        keepalive_timeout=2,
+        enable_cleanup_closed=True,
+    )
+
+
+async def _api_get(
+    session: Any,
+    *,
+    base_url: str,
+    endpoint: str,
+    timeout_ms: int,
+) -> dict[str, Any]:
+    """GET one iLink endpoint with the adapter's request headers and timeout."""
+    headers = {
+        "iLink-App-Id": ILINK_APP_ID,
+        "iLink-App-ClientVersion": str(ILINK_APP_CLIENT_VERSION),
+    }
+
+    async def request() -> dict[str, Any]:
+        async with session.get(
+            f"{base_url.rstrip('/')}/{endpoint}",
+            headers=headers,
+        ) as response:
+            raw = await response.text()
+            if not response.ok:
+                raise RuntimeError(
+                    f"iLink GET {endpoint} HTTP {response.status}: {raw[:200]}"
+                )
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"iLink GET {endpoint} returned invalid JSON") from exc
+            if not isinstance(payload, dict):
+                raise RuntimeError(f"iLink GET {endpoint} returned non-object JSON")
+            return payload
+
+    return await asyncio.wait_for(request(), timeout=timeout_ms / 1000)
+
+
+def save_weixin_account(
+    hermes_home: str,
+    *,
+    account_id: str,
+    token: str,
+    base_url: str,
+    user_id: str = "",
+) -> None:
+    """Persist QR credentials in the format consumed by the official plugin."""
+    account_dir = mkdir_under_hermes_home(
+        Path(hermes_home) / "weixin" / "accounts"
+    )
+    payload = {
+        "token": token,
+        "base_url": base_url,
+        "user_id": user_id,
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    path = account_dir / f"{account_id}.json"
+    atomic_json_write(path, payload)
+    with contextlib.suppress(OSError):
+        path.chmod(0o600)
 
 
 @dataclass
@@ -236,31 +341,11 @@ class WeixinQRSessionManager:
     async def _run_session(self, session: WeixinQRSession) -> None:
         """Background coroutine: fetch QR, poll for scan, save credentials."""
         try:
-            from plugins.platforms.weixin.adapter import (
-                AIOHTTP_AVAILABLE,
-                ILINK_BASE_URL,
-                EP_GET_BOT_QR,
-                EP_GET_QR_STATUS,
-                QR_TIMEOUT_MS,
-                _api_get,
-                _new_session,
-                save_weixin_account,
-            )
-
             if not AIOHTTP_AVAILABLE:
                 session.state = "failed"
                 session.error_message = "aiohttp is required for Weixin QR login"
                 return
 
-            import aiohttp
-
-            # Use the adapter's canonical session factory. It already builds the
-            # certifi-backed SSL connector and resolves trust_env correctly, so the
-            # QR flow cannot drift from the adapter's TLS behaviour. (The previous
-            # code imported `_get_ssl_context`, which upstream removed when it
-            # consolidated connector/TLS handling into `_make_ssl_connector` /
-            # `_new_session` — the stale import made every QR login fail with
-            # "cannot import name '_get_ssl_context'".)
             async with _new_session() as aiohttp_session:
                 session._aiohttp_session = aiohttp_session
                 session._current_base_url = ILINK_BASE_URL
@@ -303,13 +388,9 @@ class WeixinQRSessionManager:
                     elif status == "scaned_but_redirect":
                         redirect_host = str(status_resp.get("redirect_host") or "")
                         if redirect_host:
-                            # Normalise: iLink sometimes redirects to
-                            # ilinkai.wechat.com (missing .qq.com).  Always
-                            # force the canonical domain so the token is
-                            # issued against the correct endpoint.
-                            if "ilinkai.weixin.qq.com" not in redirect_host:
-                                redirect_host = "ilinkai.weixin.qq.com"
-                            session._current_base_url = f"https://{redirect_host}"
+                            session._current_base_url = _normalise_ilink_base_url(
+                                f"https://{redirect_host}"
+                            )
                         # Stay in scanned state until confirmed.
                     elif status == "expired":
                         session._refresh_count += 1
@@ -353,13 +434,6 @@ class WeixinQRSessionManager:
         Returns True on success, False on failure (session.state set to failed).
         """
         try:
-            from plugins.platforms.weixin.adapter import (
-                ILINK_BASE_URL,
-                EP_GET_BOT_QR,
-                QR_TIMEOUT_MS,
-                _api_get,
-            )
-
             qr_resp = await _api_get(
                 aiohttp_session,
                 base_url=ILINK_BASE_URL,
@@ -398,16 +472,6 @@ class WeixinQRSessionManager:
         self, session: WeixinQRSession, status_resp: dict[str, Any]
     ) -> None:
         """Extract credentials from confirmed status and save to disk."""
-        try:
-            from plugins.platforms.weixin.adapter import (
-                ILINK_BASE_URL,
-                save_weixin_account,
-            )
-        except ImportError as exc:
-            session.state = "failed"
-            session.error_message = f"Failed to import weixin adapter: {exc}"
-            return
-
         account_id = str(status_resp.get("ilink_bot_id") or "")
         token = str(status_resp.get("bot_token") or "")
         # iLink sometimes returns a stale/wrong baseurl (e.g. ilinkai.wechat.com
@@ -489,14 +553,13 @@ def get_weixin_qr_session_manager() -> WeixinQRSessionManager:
 def _normalise_ilink_base_url(raw_url: str) -> str:
     """Normalise an iLink base URL to the canonical endpoint.
 
-    Thin delegate: the rule itself is iLink protocol knowledge and lives in the weixin
-    plugin (``adapter.normalise_ilink_base_url``), so the plugin never has to import
-    back into core. This keeps the dependency one-way (core -> plugin) for the callers
-    that already sit on the core side, and falls back to the canonical constant when the
-    plugin is not importable.
+    iLink has returned a host missing the ``.qq.com`` suffix. Only retain the
+    exact canonical HTTPS host; everything else falls back to it.
     """
     try:
-        from plugins.platforms.weixin.adapter import normalise_ilink_base_url
-    except ImportError:
-        return _CANONICAL_ILINK_BASE_URL
-    return normalise_ilink_base_url(raw_url)
+        parsed = urlsplit(raw_url)
+    except ValueError:
+        return ILINK_BASE_URL
+    if parsed.scheme == "https" and parsed.hostname == "ilinkai.weixin.qq.com":
+        return raw_url
+    return ILINK_BASE_URL
