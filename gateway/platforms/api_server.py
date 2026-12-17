@@ -104,12 +104,13 @@ def _approval_request_event(run_id: str, approval_data: Optional[dict[str, Any]]
     return event
 
 
+web: Any
 try:
     from aiohttp import web
     AIOHTTP_AVAILABLE = True
 except ImportError:
     AIOHTTP_AVAILABLE = False
-    web = None  # type: ignore[assignment]
+    web = None
 
 from gateway.config import Platform, PlatformConfig
 from gateway.display_config import resolve_display_setting

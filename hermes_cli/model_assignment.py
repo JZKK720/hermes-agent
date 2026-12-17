@@ -120,7 +120,8 @@ def validated_main_model_selection(
     from hermes_cli.config import get_compatible_custom_providers
     from hermes_cli.model_switch import switch_model
 
-    model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+    raw_model_cfg = cfg.get("model")
+    model_cfg: dict[str, Any] = raw_model_cfg if isinstance(raw_model_cfg, dict) else {}
     is_bare_custom = provider.strip().lower() in BARE_CUSTOM_SELECTORS
     if is_bare_custom and not base_url.strip():
         # A model-picker pick names provider+model only — the body carries no endpoint. Fall back

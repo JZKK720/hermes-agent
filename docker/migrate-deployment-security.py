@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import MutableMapping
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 from dotenv import dotenv_values
 from dotenv.parser import parse_stream
@@ -80,7 +81,7 @@ class MigrationError(Exception):
     pass
 
 
-def _dotenv_bindings(text: str, label: str = "data/.env") -> list:
+def _dotenv_bindings(text: str, label: str = "data/.env") -> list[Any]:
     body = text.removeprefix("\ufeff")
     bindings = list(parse_stream(StringIO(body)))
     if any(binding.error for binding in bindings):
@@ -95,13 +96,14 @@ def _effective_dotenv_values(text: str) -> dict[str, str | None]:
     return dict(dotenv_values(stream=StringIO(body)))
 
 
-def _assignment_text(binding: object) -> str:
+def _assignment_text(binding: Any) -> str:
     original = binding.original.string
-    return original[LEADING_BLANK_LINES.match(original).end() :]
+    leading = LEADING_BLANK_LINES.match(original)
+    return original[leading.end() :] if leading else original
 
 
 def _plain_assignment(
-    binding: object,
+    binding: Any,
     key: str,
     value: str,
     effective: dict[str, str | None],
@@ -116,7 +118,7 @@ def _plain_assignment(
     }
 
 
-def _declarations(bindings: list) -> dict[str, list]:
+def _declarations(bindings: list[Any]) -> dict[str, list[Any]]:
     declarations = {key: [] for key in OWNED_ENV_KEYS}
     for binding in bindings:
         if binding.key in declarations:
@@ -194,7 +196,7 @@ def _canonical_credential_values(
     return values
 
 
-def _leading_blank_lines(binding: object) -> str:
+def _leading_blank_lines(binding: Any) -> str:
     original = binding.original.string
     lead = original[: len(original) - len(original.lstrip(" \t\r\n"))]
     line_end = lead.rfind("\n")
@@ -469,8 +471,9 @@ def _commit_atomically(changes: list[tuple[Path, bytes]]) -> None:
                 backups[path] = _stage(path, path.read_bytes(), 0o600)
         for path, temporary, mode, uid, gid, existed in staged:
             os.chmod(temporary, mode)
-            if getattr(os, "geteuid", lambda: -1)() == 0 and uid >= 0:
-                os.chown(temporary, uid, gid)
+            chown = getattr(os, "chown", None)
+            if chown is not None and getattr(os, "geteuid", lambda: -1)() == 0 and uid >= 0:
+                chown(temporary, uid, gid)
             os.replace(temporary, path)
             replaced.append((path, existed))
     except Exception as error:
@@ -482,8 +485,9 @@ def _commit_atomically(changes: list[tuple[Path, bytes]]) -> None:
             if backup is not None and backup.exists():
                 mode, uid, gid = metadata[path]
                 os.chmod(backup, mode)
-                if getattr(os, "geteuid", lambda: -1)() == 0:
-                    os.chown(backup, uid, gid)
+                chown = getattr(os, "chown", None)
+                if chown is not None and getattr(os, "geteuid", lambda: -1)() == 0:
+                    chown(backup, uid, gid)
                 os.replace(backup, path)
         raise MigrationError(
             "persisted security state could not be committed"

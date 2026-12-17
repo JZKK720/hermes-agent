@@ -35,6 +35,7 @@ import ssl
 import threading
 import time
 import uuid
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -172,7 +173,7 @@ class WeixinQRSession:
     # Populated on confirmed.
     credentials: Optional[dict[str, str]] = None
     # Internal — the background task handle.
-    _task: Optional[asyncio.Task] = None
+    _task: Optional[Future[None]] = None
     _qrcode_value: str = ""  # Hex token used for status polling.
     _current_base_url: str = ""  # May change on scaned_but_redirect.
     _refresh_count: int = 0
@@ -288,7 +289,7 @@ class WeixinQRSessionManager:
         # Stash the task so cancel() can abort it. We can't get the actual
         # asyncio.Task from run_coroutine_threadsafe, but the future is enough
         # for cancellation via future.cancel().
-        session._task = future  # type: ignore[assignment]
+        session._task = future
 
         return session.to_status_dict()
 
