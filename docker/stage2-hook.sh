@@ -380,8 +380,9 @@ done
 # (CWE-59/367). The targeted data-volume chown above only runs when the
 # top-level $HERMES_HOME is mis-owned, so a warm volume with hermes-owned
 # HERMES_HOME but root-owned logs/gateways would otherwise leave
-# s6-setuidgid hermes mkdir failing with Permission denied. Non-recursive:
-# profile leaf dirs are each created/owned by their own log/run as hermes.
+# s6-setuidgid hermes mkdir failing with Permission denied. Repair existing
+# profile leaves too: a root-started first boot can create one before s6
+# drops the logger to hermes. Every chown stays non-recursive and symlink-safe.
 if [ -d "$HERMES_HOME/logs/gateways" ]; then
     if refuse_symlinked_path "chown" "$HERMES_HOME/logs/gateways"; then
         :
@@ -389,6 +390,14 @@ if [ -d "$HERMES_HOME/logs/gateways" ]; then
         chown hermes:hermes "$HERMES_HOME/logs/gateways" 2>/dev/null || true
     fi
 fi
+for gateway_log_dir in "$HERMES_HOME"/logs/gateways/*; do
+    [ -d "$gateway_log_dir" ] || continue
+    if refuse_symlinked_path "chown" "$gateway_log_dir"; then
+        :
+    else
+        chown hermes:hermes "$gateway_log_dir" 2>/dev/null || true
+    fi
+done
 
 # Reset ownership of hermes-owned top-level state files on every boot.
 # The targeted data-volume chown above only covers hermes-owned

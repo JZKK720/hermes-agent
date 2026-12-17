@@ -30,6 +30,32 @@ from tests.docker.conftest import (
 ALLOWLISTED_FILES = ("auth.json", "state.db", "gateway.lock", "gateway_state.json")
 
 
+def test_root_owned_gateway_log_leaf_repaired_on_boot(
+    built_image: str, container_name: str,
+) -> None:
+    """A root-owned per-profile log directory must be writable by the gateway logger."""
+    start_container(built_image, container_name)
+    log_dir = "/opt/data/logs/gateways/default"
+    r = docker_exec_sh(
+        container_name,
+        f"mkdir -p {log_dir} && chown 0:0 {log_dir} && chmod 0755 {log_dir}",
+        user="root",
+        timeout=10,
+    )
+    assert r.returncode == 0, r.stderr
+
+    restart_container(container_name)
+
+    r = docker_exec_sh(
+        container_name,
+        f"stat -c %U {log_dir}",
+        timeout=5,
+    )
+    assert r.stdout.strip() == "hermes", (
+        f"gateway log directory remained unwritable after restart: {r.stdout.strip()}"
+    )
+
+
 def test_root_owned_state_files_repaired_on_boot(
     built_image: str, container_name: str,
 ) -> None:
