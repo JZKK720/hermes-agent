@@ -385,3 +385,68 @@ def test_telegram_onboarding_apply_refuses_managed_install(
     _assert_managed_refusal(client.post(
         "/api/messaging/telegram/onboarding/pair-1/apply",
         json={"allowed_user_ids": ["123456789"]}))
+
+
+def _weixin_onboarding_manager(monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli.web_routers import messaging
+
+    class Manager:
+        def __init__(self):
+            self.cancelled = False
+
+        def get_credentials(self, _session_id):
+            return {
+                "account_id": "account-1",
+                "token": "token-1",
+                "base_url": "https://ilinkai.weixin.qq.com",
+            }
+
+        def get_session(self, _session_id):
+            return SimpleNamespace(profile=None)
+
+        def cancel_session(self, _session_id):
+            self.cancelled = True
+
+    manager = Manager()
+    monkeypatch.setattr(messaging, "_weixin_qr_manager", lambda: manager)
+    return manager
+
+
+def test_weixin_onboarding_apply_refuses_managed_install(
+    monkeypatch, managed, _isolate_hermes_home
+):
+    manager = _weixin_onboarding_manager(monkeypatch)
+
+    response = _client().post(
+        "/api/messaging/weixin/onboarding/session-1/apply", json={}
+    )
+
+    _assert_managed_refusal(response)
+    assert manager.cancelled is False
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["WEIXIN_ACCOUNT_ID", "WEIXIN_TOKEN", "WEIXIN_BASE_URL"],
+)
+def test_weixin_onboarding_apply_refuses_administrator_pinned_key(
+    monkeypatch, tmp_path, _isolate_hermes_home, key
+):
+    from hermes_cli.config import get_env_value
+
+    manager = _weixin_onboarding_manager(monkeypatch)
+    _pin_managed_env(tmp_path, monkeypatch, key)
+
+    response = _client().post(
+        "/api/messaging/weixin/onboarding/session-1/apply", json={}
+    )
+
+    assert response.status_code == 409, response.text
+    assert key in response.json()["detail"]
+    assert manager.cancelled is False
+    assert all(
+        not get_env_value(name)
+        for name in ("WEIXIN_ACCOUNT_ID", "WEIXIN_TOKEN", "WEIXIN_BASE_URL")
+    )

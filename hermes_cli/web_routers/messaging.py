@@ -1042,21 +1042,26 @@ async def apply_weixin_onboarding(
             detail="The management profile changed since the QR session was started. "
             "Please cancel and start a new setup under the correct profile.",
         )
-    try:
+
+    from gateway.platforms.weixin_qr_session import _normalise_ilink_base_url
+
+    base_url = _normalise_ilink_base_url(credentials["base_url"])
+
+    def _apply():
         with _profile_scope(effective_profile):
+            config_write_allowed_or_409("save WeChat setup")
+            for key in ("WEIXIN_ACCOUNT_ID", "WEIXIN_TOKEN", "WEIXIN_BASE_URL"):
+                env_write_allowed_or_409(key, "set")
             save_env_value("WEIXIN_ACCOUNT_ID", credentials["account_id"])
             save_env_value("WEIXIN_TOKEN", credentials["token"])
-            # Defensive: normalise to the canonical iLink endpoint (fork fix).
-            from gateway.platforms.weixin_qr_session import _normalise_ilink_base_url
-            save_env_value("WEIXIN_BASE_URL", _normalise_ilink_base_url(credentials["base_url"]))
+            save_env_value("WEIXIN_BASE_URL", base_url)
             _write_platform_enabled("weixin", True)
-    except HTTPException:
-        raise
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        _log.exception("Weixin onboarding apply failed")
-        raise HTTPException(status_code=500, detail="Failed to save WeChat setup.") from exc
+
+    with _onboarding_save_errors(
+        "Weixin onboarding apply failed", "Failed to save WeChat setup."
+    ):
+        await asyncio.to_thread(_apply)
+
     manager.cancel_session(session_id)
     restart_result = _restart_gateway_after(effective_profile, what="Weixin onboarding", label="Weixin onboarding")
     return {
