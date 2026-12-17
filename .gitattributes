@@ -11,6 +11,8 @@ uv.lock text eol=lf
 Dockerfile  text eol=lf
 *.dockerfile text eol=lf
 docker/entrypoint.sh text eol=lf
+docker/cont-init.d/** text eol=lf
+docker/s6-rc.d/** text eol=lf
 # .gitattributes is itself matched by the `* text=auto` rule below, so a Windows
 # checkout with core.autocrlf=true rewrites IT to CRLF too. The shim generator
 # (scripts/move/generate_shims.py --check) compares this file byte-for-byte
