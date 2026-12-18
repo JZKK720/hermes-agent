@@ -15,7 +15,7 @@
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 
 x-hermes-common: &hermes-common
-  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664}
+  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-93ab33b@sha256:afe65b451f8344b343fd80e68de2856dc242dd727846045ca1cefe990f9f744c}
   pull_policy: always
   restart: unless-stopped
   volumes:
@@ -57,7 +57,7 @@ x-hermes-common: &hermes-common
 
 services:
   security-migrate:
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-aa4f01a@sha256:68bb4f061ec6ba138d654c9d73ca8ce91247008bd819aacdebe6cf8d347ff664}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:sha-93ab33b@sha256:afe65b451f8344b343fd80e68de2856dc242dd727846045ca1cefe990f9f744c}
     pull_policy: always
     restart: "no"
     entrypoint: []
