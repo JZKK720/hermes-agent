@@ -106,20 +106,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          # Three pins, because a deployment needs to pick one and only one is
-          # reproducible: `latest`/`main` float (that is how the stack drifted a
-          # month behind), `sha-<short>` is immutable and is what a rollback
-          # should name. The digest printed at the end pins even harder.
-          tags: |
-            type=raw,value=latest
-            type=sha,prefix=sha-,format=short
-            type=raw,value=main
-
       - name: Write install stamp
         # Upstream's docker.yml does this before `docker build`; without it the
         # image's /opt/hermes/install-stamp.json falls back to the all-zero
@@ -133,6 +119,10 @@ jobs:
         # makes every `requires_hermes` gate fail OPEN, so catalog entries that
         # need a newer core install silently and then do nothing. Derive the
         # base release and commit distance the way upstream docker.yml does.
+        #
+        # The same identity also names the versioned image tag, so the tag, the
+        # stamp and `hermes --version` can never disagree.
+        id: stamp
         env:
           GITHUB_SHA: ${{ github.sha }}
         run: |
@@ -148,6 +138,25 @@ jobs:
             --distribution docker --update-mechanism external --source ci \
             --branch main "${identity[@]}"
           python3 -c 'import json; s = json.load(open("install-stamp.json")); print("stamp:", s.get("displayVersion"), "base:", s.get("baseVersion"), "distance:", s.get("distance"))'
+          version_tag="$(python3 -c 'import json; d = json.load(open("install-stamp.json")).get("displayVersion") or ""; print("v" + d.replace("+", "-") if d and not d.startswith("git.") else "")')"
+          echo "version_tag=${version_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          # Four pins, because a deployment needs to pick one and only one is
+          # reproducible: `latest`/`main` float (that is how the stack drifted a
+          # month behind), `sha-<short>` is immutable and is what a rollback
+          # should name, and the version tag derived from the install stamp
+          # names the release it belongs to. The digest printed at the end pins
+          # even harder.
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-,format=short
+            type=raw,value=main
+            type=raw,value=${{ steps.stamp.outputs.version_tag }},enable=${{ steps.stamp.outputs.version_tag != '' }}
 
       - name: Build and push image
         id: build
@@ -166,22 +175,31 @@ jobs:
         # The compose lanes resolve the image from HERMES_FORK_IMAGE, so the
         # reproducible pin is the digest (or the sha- tag). Print both, plus the
         # exact command to deploy this build, instead of echoing a git revision.
+        #
+        # `github.repository` preserves the owner's case, but an OCI reference
+        # must be lowercase; buildx lowercases it for the push, so echoing the
+        # raw env here would print a reference that cannot be pulled.
         run: |
           digest="${{ steps.build.outputs.digest }}"
-          sha_tag="sha-$(git rev-parse --short=8 HEAD)"
+          image="$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')"
+          sha_tag="sha-$(git rev-parse --short=7 HEAD)"
+          version_tag="${{ steps.stamp.outputs.version_tag }}"
           {
             echo "### Fork image published"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| immutable tag | \`${{ env.IMAGE_NAME }}:${sha_tag}\` |"
-            echo "| digest pin | \`${{ env.IMAGE_NAME }}@${digest}\` |"
+            echo "| immutable tag | \`${image}:${sha_tag}\` |"
+            if [ -n "$version_tag" ]; then
+              echo "| version tag | \`${image}:${version_tag}\` |"
+            fi
+            echo "| digest pin | \`${image}@${digest}\` |"
             echo "| floating tags | \`latest\`, \`main\` |"
             echo ""
             echo "Deploy this exact build:"
             echo ""
             echo '```bash'
-            echo "HERMES_FORK_IMAGE=${{ env.IMAGE_NAME }}@${digest} \\"
+            echo "HERMES_FORK_IMAGE=${image}@${digest} \\"
             echo "  docker compose -f docker-compose.upstream.yml up -d --force-recreate --remove-orphans"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
