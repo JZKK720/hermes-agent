@@ -58,7 +58,7 @@ This path keeps the same `./data` mount, `data/.env`, generated
 `data/config.yaml`, loopback-only host ports, and fork-local
 `docker/hermes-config.yaml` surface. With `HERMES_FORK_IMAGE` unset, every
 Hermes service resolves to
-`ghcr.io/jzkk720/hermes-agent:sha-93ab33b@sha256:afe65b451f8344b343fd80e68de2856dc242dd727846045ca1cefe990f9f744c`.
+`ghcr.io/jzkk720/hermes-agent:v1.0.6-129.gb4eb67b@sha256:2fcb52b2f074d17ef530fa2133a92a811e43247c2beac3e15b820163266742b2`.
 
 The upstream Docker Hub `latest` image is an explicit override-only path. Use
 it only when the user asks to test it:

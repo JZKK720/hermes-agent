@@ -22,8 +22,8 @@ COMPOSE_FILES = (
     "docker-compose.windows.yml",
 )
 PINNED_IMAGE = (
-    "ghcr.io/jzkk720/hermes-agent:sha-93ab33b"
-    "@sha256:afe65b451f8344b343fd80e68de2856dc242dd727846045ca1cefe990f9f744c"
+    "ghcr.io/jzkk720/hermes-agent:v1.0.6-129.gb4eb67b"
+    "@sha256:2fcb52b2f074d17ef530fa2133a92a811e43247c2beac3e15b820163266742b2"
 )
 SECURITY_LAUNCH_SERVICES = {
     "docker-compose.yml": ("hermes-web", "hermes-gateway"),

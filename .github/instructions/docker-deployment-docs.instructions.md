@@ -13,7 +13,7 @@ applyTo:
 # Docker Deployment Docs
 
 - Keep deployment comments and install docs aligned with the real compose behavior. If the stack uses a pulled image, the docs should prefer `docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans`, not `--build`.
-- The routine fork deployment default is the immutable `ghcr.io/jzkk720/hermes-agent:sha-93ab33b@sha256:afe65b451f8344b343fd80e68de2856dc242dd727846045ca1cefe990f9f744c` reference. `HERMES_FORK_IMAGE` may override it for explicit testing, but a mutable `latest` tag is override-only and must never be described as the default.
+- The routine fork deployment default is the immutable `ghcr.io/jzkk720/hermes-agent:v1.0.6-129.gb4eb67b@sha256:2fcb52b2f074d17ef530fa2133a92a811e43247c2beac3e15b820163266742b2` reference. `HERMES_FORK_IMAGE` may override it for explicit testing, but a mutable `latest` tag is override-only and must never be described as the default.
 - Preserve mention of fork-local overlays when they exist. In this repo, [docker/hermes-config.yaml](../../docker/hermes-config.yaml) stays bind-mounted in the default compose lane, while the default stack uses the pinned image's baked-in entrypoint instead of mounting [docker/entrypoint.sh](../../docker/entrypoint.sh).
 - Treat [docker-compose.upstream.yml](../../docker-compose.upstream.yml) as the preferred pulled-image refresh lane for this fork's routine updates against the published, pinned fork image.
 - If `8644` is documented, state that the mapping is present but the webhook
