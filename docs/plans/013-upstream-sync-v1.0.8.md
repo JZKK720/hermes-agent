@@ -64,11 +64,35 @@ and is asserted against `cli-config.yaml.example` by
 Upstream bumped the schema to 60, so the template failed the gate.
 
 v60 is an **LSP-defaults migration**, not a new required field: `_LSP_DEFAULTS` resets
-`lsp.enabled` True→False and `install_strategy` auto→manual, but only for a home whose
-config is *never-stamped* (`pending_lsp_defaults` matches the old values). The deployed
-`data/config.yaml` carries `_config_version: 54` and `lsp.enabled: true`, so it is
-already stamped and keeps its explicit opt-in. The template itself never sets `lsp.*`,
-so the bump is a no-op there. Template bumped to 60; all 129 deploy tests pass.
+`lsp.enabled` True→False and `install_strategy` auto→manual. The template itself never
+sets `lsp.*`, so the bump is a no-op there, and the parity gate passes.
+
+**Correction to an earlier reading in this plan.** `pending_lsp_defaults`' docstring says
+"never-stamped home", which I first read as "only applies when `_config_version` is
+absent". The actual predicate is `lsp_reset_pending`, and its docstring is explicit: *"An
+explicit old stamp is not consent, even if the migration could not finish."* It returns
+True for **any** `_config_version < 60`. So a stamped v54 config is reset too.
+
+That is what happened on deploy: the deployed `data/config.yaml` went from
+`_config_version: 54` to `60` and now reads
+
+```yaml
+lsp:
+  enabled: false
+  install_strategy: manual
+```
+
+Background language servers are therefore **off** in the running stack. That is upstream's
+intended v60 default (the old `True`/`auto` pair was its default, not a deliberate opt-in).
+If the previous behaviour is wanted, opt back in explicitly:
+
+```bash
+docker exec hermes-web hermes config set lsp.enabled true
+docker exec hermes-web hermes config set lsp.install_strategy auto
+```
+
+This is a real, user-visible behaviour change carried by the sync — not a side effect of
+the template edit, which only affects first-boot homes.
 
 ### 3b. Stale `install-stamp.json` blocked the whole PM toolchain
 
@@ -240,9 +264,8 @@ prefix on the two older tags was the mislabel.
 volume, and the `open-design-data`-style sidecar volumes. The `security-migrate` one-shot
 service mounts `./data` first and blocks the hermes services unless the effective
 credential/policy state is secure — it is additive and must not be bypassed. Note the
-deployed `data/config.yaml` is at `_config_version: 54`; the runtime migrates it forward
-on boot, and v60's LSP reset will **not** clear its `lsp.enabled: true` because the file
-is already stamped.
+runtime migrated `data/config.yaml` from `_config_version: 54` to `60` on first boot; see
+§3a for the LSP reset that came with it.
 
 ## 7. Smoke test — executed
 
@@ -272,9 +295,9 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 `docker/migrate-deployment-security.py` nor `docker/hermes-config.yaml` writes that key,
 so a runtime config writer appended `platform_toolsets` without a trailing newline. The
 previous image never parsed the file at startup; the new preflight does, which is why a
-latent corruption became a hard stop. Repaired (backup taken); the config now parses with
-71 top-level keys, `_config_version: 54`, and `lsp.enabled: true` preserved as predicted
-in §3a.
+latent corruption became a hard stop. Repaired; the config now parses with 71 top-level
+keys. The runtime then migrated it from `_config_version: 54` to `60`, which disabled
+LSPs as described in §3a.
 
 **A stale `HERMES_FORK_IMAGE` in the untracked root `.env`** pinned the stack to
 `sha-aa4f01a`. Because `.env` is gitignored it never followed the compose default, so the
