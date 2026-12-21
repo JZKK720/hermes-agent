@@ -34,7 +34,7 @@ Run these steps in order. Stop at the first fix that resolves the issue.
 ### Step 1 — Check dashboard status
 
 ```bash
-docker exec hermes-gateway curl -s http://hermes-web:9119/api/status | python3 -m json.tool
+curl -s http://127.0.0.1:9119/api/status | python3 -m json.tool   # run on the HOST
 ```
 
 Inspect `gateway_platforms.weixin`:
@@ -98,14 +98,33 @@ After restart, go back to Step 2 to verify the error is gone.
 If `WEIXIN_ACCOUNT_ID` or `WEIXIN_TOKEN` is missing, the token is
 stale, or the session expired (errcode=-14), re-scan the QR code.
 
-**Option A — Web Dashboard (recommended):**
-1. Open `http://localhost:9119` in a browser
-2. Navigate to **Channels**
-3. Find **Weixin / WeChat** → click **Set up with QR**
-4. Scan the QR with WeChat on your phone → confirm login
-5. The dashboard auto-saves credentials and restarts the gateway
+**CLI wizard (the only supported path since plan 015):**
+1. Run the wizard in a throwaway container — NOT `docker exec` into the live
+   gateway, which is already long-polling the token (see Step 6):
+   ```bash
+   docker compose -f docker-compose.upstream.yml run --rm hermes-gateway hermes gateway setup
+   ```
+2. Pick **Weixin / WeChat** from the menu. The wizard renders an ASCII QR and
+   prints the `qrcode_img_content` URL above it.
+3. Scan the QR with WeChat on your phone, or open the printed URL on the phone
+   if the terminal glyphs are mangled. WeChat must scan the liteapp **URL**, not
+   the bare hex token.
+4. Confirm login. The wizard saves `weixin/accounts/<account_id>.json` and writes
+   `WEIXIN_ACCOUNT_ID` / `WEIXIN_TOKEN` to `/opt/data/.env`.
+5. Restart the gateway so it re-reads the credentials:
+   ```bash
+   docker restart hermes-gateway
+   ```
 
-**Option B — CLI wizard inside the container:**
+**The browser QR panel is gone.** The old `hermes dashboard` **Channels** page
+carried a "Set up with QR" button, but that container no longer exists: the
+gateway's own listener serves the Webapp on 9119, and the Weixin onboarding UI
+lived only in the dashboard bundle. The four backend routes
+(`/api/messaging/weixin/onboarding/*`) are still registered, so a UI could be
+rebuilt on them, but nothing in the shipped Webapp calls them. Do not send a
+user to `http://localhost:9119` → **Channels** looking for a Weixin QR button;
+they will not find one.
+
 ```bash
 docker compose -f docker-compose.upstream.yml run --rm hermes-gateway hermes gateway setup
 ```
@@ -159,7 +178,7 @@ long-poll is silent when there are no inbound messages. The absence of
 
 Re-check the dashboard:
 ```bash
-docker exec hermes-gateway curl -s http://hermes-web:9119/api/status | python3 -m json.tool
+curl -s http://127.0.0.1:9119/api/status | python3 -m json.tool   # run on the HOST
 ```
 `weixin.state` should be `connected` with `error_code: null`.
 

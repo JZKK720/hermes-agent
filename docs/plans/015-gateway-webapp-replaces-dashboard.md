@@ -104,20 +104,46 @@ mapping; `up -d --force-recreate --no-deps hermes-gateway` is required for a new
   `existing WAL-mode database is on a cross-VM filesystem …`. The gateway is now the sole
   writer.
 - **The deprecation banner is gone** with the dashboard bundle. It was client-side only
-  (`sessionStorage`), so nothing server-side needs clearing.
-- **Weixin browser QR onboarding is no longer reachable** — that panel lived only in the
-  dashboard bundle. The replacement is the CLI wizard,
-  `docker compose run --rm hermes-gateway hermes gateway setup`, which renders an ASCII QR
-  plus a scannable URL from the installed `weixin` catalog plugin.
+  (`sessionStorage`), so nothing server-side needs clearing. Verified: the string
+  `deprecated` does not appear in the served Webapp bundle.
+- **Weixin browser QR onboarding no longer has a UI, but the API survived.** This is
+  narrower than "the feature is gone" and worth stating precisely, because it decides
+  whether anything was lost:
+  - The four endpoints are still registered in the app the Webapp serves:
+    `/api/messaging/weixin/onboarding/start`, `/{session_id}`,
+    `/{session_id}/status`, `/{session_id}/apply`. The Weixin QR session manager
+    (`gateway/platforms/weixin_qr_session.py`) is intact.
+  - The **Webapp bundle never calls them.** Grepping the served Webapp assets for
+    `messaging/*/onboarding` returns only `messaging/telegram/onboarding/…`; the desktop
+    app's `api/messaging.ts` has Telegram onboarding and no Weixin equivalent.
+  - So the dashboard's `WeixinOnboardingPanel` was the only caller, and it is gone.
+    Nothing was deleted server-side — a future UI could use those routes unchanged.
+  - Replacement for an operator today: the CLI wizard,
+    `docker compose run --rm hermes-gateway hermes gateway setup`, which renders an ASCII
+    QR plus a scannable URL from the installed `weixin` catalog plugin.
 - **Rollback** is `git checkout docker-compose.upstream.yml`, set `webapp.enabled: false`,
   and `docker compose up -d`. Note the caveat recorded in plan 014: the two processes
   previously shared `state.db`, so transcript state written by whichever process served
   last is what the other will see on the way back.
+- **An orphaned volume remains.** `hermes-agent_hermes_web_gateway_default_log` (4.3 MB of
+  the dashboard's own gateway log files, last written 2026-11-04) is no longer referenced
+  by any service. It is inert; delete it with
+  `docker volume rm hermes-agent_hermes_web_gateway_default_log` once you are confident no
+  old dashboard log is wanted.
 
 ## 6. Follow-ups not in scope
 
-- `docker-compose.yml` (the other fork lane) still declares a `hermes-web`/dashboard
-  service. It has the same latent relay bug and should get the same treatment.
-- `docker-compose.windows.yml` likewise.
+- `docker-compose.yml` (the other fork lane) still declares a `hermes-web` dashboard
+  (`docker-compose.yml:97`, `command: ["dashboard", …]` at line 108) and
+  `docker-compose.windows.yml` declares a `dashboard` service (line 63, command at line
+  89). Both use the same split-dashboard design and have the identical latent relay bug:
+  switching to either lane reproduces "gateway sidecar disconnected". They were left
+  alone because only the upstream lane runs here, and their tests
+  (`tests/deploy/test_compose_image_pin.py`, `test_compose_security.py`) still encode the
+  old topology for those files. A fix needs the same three parts per lane: `webapp.*` in
+  the mounted config, a published `9119` on that lane's gateway service, and removal of
+  the dashboard service.
 - The `weixin-reconnect` skill still documents "Option A — Web Dashboard (recommended)";
-  that path no longer exists and should promote the CLI wizard.
+  that UI no longer exists. It should promote the CLI wizard. The API routes remain, so
+  the skill's step-3/4/5 triage is unaffected.
+- `hermes-agent_hermes_web_gateway_default_log` is orphaned (see §5) and can be pruned.
