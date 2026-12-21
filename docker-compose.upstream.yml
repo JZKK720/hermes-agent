@@ -26,9 +26,9 @@ x-hermes-common: &hermes-common
     # CUBECLOUD_WORKSPACE_DIR at a different folder to relocate it.
     #
     # Lives on the anchor so hermes-gateway (which declares no volumes of its
-    # own) inherits it. hermes-web DOES declare volumes, and a YAML merge key
-    # replaces a sequence rather than deep-merging it, so hermes-web repeats
-    # this entry in its own list — removing it there silently unmounts it.
+    # own) inherits it. A service that declares its own `volumes:` REPLACES
+    # this sequence rather than merging it (YAML merge-key semantics), so it
+    # must repeat this entry — hermes-gateway does exactly that.
     - ${CUBECLOUD_WORKSPACE_DIR:-${USERPROFILE}/cubecloud-workspace}:/workspace
     - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro
     # entrypoint.sh is NOT mounted here — the upstream image bakes in its own
@@ -70,51 +70,15 @@ services:
       - ./data:/opt/data
       - ./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro
 
-  hermes-web:
-    <<: *hermes-common
-    container_name: hermes-web
-    # Bind 0.0.0.0 inside the container so Docker port forwarding works.
-    # Host-side binding is 127.0.0.1 (see ports below) so it's not LAN-exposed.
-    # Upstream 0.17+ requires auth for non-loopback binds — basic_auth is
-    # configured by required HERMES_DASHBOARD_BASIC_AUTH_* values in data/.env.
-    # Voice packages (edge-tts, piper-tts) are baked into the image (Dockerfile uv pip install), so
-    # the old `pip show …|| pip install …` startup bootstrap was dead weight — the venv ships
-    # without `pip`, so it always fell through to the install and did nothing.
-    # Pass the subcommand directly (not `sh -lc '… exec hermes dashboard'`): the image's
-    # main-wrapper.sh routes a non-executable $1 to `hermes <args>`, AND the s6 boot reconciler
-    # reads the container role from that same argv. Wrapped in a shell, the role reads as "not the
-    # dashboard", so this container reconciled, registered gateway-default, won the shared
-    # /opt/data host lock, and starved hermes-gateway (exited 75; 8642/8789 never bound).
-    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"]
-    environment:
-      - GATEWAY_HEALTH_URL=http://hermes-gateway:8642
-      # /opt/data is the image default (Dockerfile:396). /workspace MUST be
-      # added or agent/file_safety.py denies every write under it — the mount
-      # would look correct and fail silently with an "outside
-      # HERMES_WRITE_SAFE_ROOT" error. os.pathsep-separated list of prefixes.
-      - HERMES_WRITE_SAFE_ROOT=/opt/data:/workspace
-    volumes:
-      - ./data:/opt/data
-      # Repeated from the anchor: hermes-web declares its own volumes list,
-      # and a YAML merge key replaces a sequence instead of deep-merging it.
-      - ${CUBECLOUD_WORKSPACE_DIR:-${USERPROFILE}/cubecloud-workspace}:/workspace
-      # NOTE: the api_server.py override was removed here too. The image is
-      # now 0.21.3 and carries the chat-completions fix itself; overriding it
-      # with a repo-tracked copy re-introduces the version-coupling failure
-      # mode (mounted file vs image base.py) with no upside.
-      - ./docker/hermes-config.yaml:/opt/hermes/cli-config.yaml.example:ro
-      # The dashboard container registers a placeholder gateway-default log
-      # service under /run/service during boot. Keep its log dir private so it
-      # does not lock the shared gateway log path used by hermes-gateway.
-      - hermes_web_gateway_default_log:/opt/data/logs/gateways/default
-    ports:
-      - "127.0.0.1:9119:9119"
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:9119/api/health'); sys.exit(0 if r.status==200 else 1)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
+  # `hermes-web` (the separate dashboard container) is GONE on purpose. It ran
+  # `hermes dashboard`, whose /api/ws is only a RELAY: it dials the gateway's
+  # private loopback listener on an OS-assigned port inside the gateway's own
+  # network namespace, which a bridge-networked sibling cannot reach, so the
+  # browser showed "gateway sidecar disconnected — gave up after 5 attempts".
+  # The gateway's own listener serves the Webapp in process on 9119 instead
+  # (`webapp.enabled` in data/config.yaml; see the ports note on
+  # hermes-gateway). Upstream only supports the split under
+  # `network_mode: host`. See docs/plans/015-gateway-webapp-replaces-dashboard.md.
 
   hermes-gateway:
     <<: *hermes-common
@@ -125,7 +89,9 @@ services:
     # Voice packages are baked into the image (Dockerfile uv pip install); the old startup
     # `pip show …|| pip install …` prefix was dead weight (the venv ships without `pip`).
     # Pass the subcommand directly so the s6 boot reconciler reads this container's role from
-    # argv exactly as the image expects (a shell wrapper hides it — see the hermes-web note).
+    # argv exactly as the image expects (a shell wrapper hides it and the role reads as "not the
+    # gateway", which makes this container reconcile, register gateway-default, win the shared
+    # /opt/data host lock, and starve the real gateway — exited 75, 8642/8789 never bound).
     command: ["gateway", "run"]
     environment:
       - API_SERVER_ENABLED=true
@@ -159,12 +125,20 @@ services:
       # consumers still use hermes-gateway:8642 over the Docker network.
       - "127.0.0.1:8642:8642"
       - "127.0.0.1:8644:8644"
+      # The gateway's own listener serves the Webapp on 9119 (`webapp.enabled`
+      # in data/config.yaml). It replaces the separate `hermes-web` dashboard:
+      # that container ran `hermes dashboard`, which relays /api/ws to the
+      # gateway over the gateway's PRIVATE loopback listener (an OS-assigned
+      # port, e.g. 127.0.0.1:42147). Across a bridge network each container has
+      # its own loopback, so that dial is refused and the browser shows
+      # "gateway sidecar disconnected — gave up after 5 attempts". Serving the
+      # Webapp from this listener removes the hop: /api/ws is answered in
+      # process. See docs/plans/015-gateway-webapp-replaces-dashboard.md.
+      - "127.0.0.1:9119:9119"
     depends_on:
       security-migrate:
         condition: service_completed_successfully
       postgres:
-        condition: service_healthy
-      hermes-web:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8642/health'); sys.exit(0 if r.status==200 else 1)"]
@@ -202,5 +176,4 @@ services:
       retries: 5
 
 volumes:
-  hermes_web_gateway_default_log:
   postgres_data:

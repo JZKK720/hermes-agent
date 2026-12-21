@@ -27,7 +27,9 @@ PINNED_IMAGE = (
 )
 SECURITY_LAUNCH_SERVICES = {
     "docker-compose.yml": ("hermes-web", "hermes-gateway"),
-    "docker-compose.upstream.yml": ("hermes-web", "hermes-gateway"),
+    # The upstream lane serves the Webapp from the gateway listener, so there is
+    # no separate dashboard container to gate (plan 015).
+    "docker-compose.upstream.yml": ("hermes-gateway",),
     "docker-compose.windows.yml": ("gateway", "dashboard"),
 }
 MIGRATION = ROOT / "docker" / "migrate-deployment-security.py"
@@ -241,7 +243,7 @@ def test_compose_launch_services_wait_for_successful_security_migration(
         ("docker-compose.yml", "hermes-gateway", "127.0.0.1:8642:8642"),
         ("docker-compose.yml", "hermes-gateway", "127.0.0.1:8644:8644"),
         ("docker-compose.yml", "postgres", "127.0.0.1:5433:5432"),
-        ("docker-compose.upstream.yml", "hermes-web", "127.0.0.1:9119:9119"),
+        ("docker-compose.upstream.yml", "hermes-gateway", "127.0.0.1:9119:9119"),
         ("docker-compose.upstream.yml", "hermes-gateway", "127.0.0.1:8642:8642"),
         ("docker-compose.upstream.yml", "hermes-gateway", "127.0.0.1:8644:8644"),
         ("docker-compose.upstream.yml", "postgres", "127.0.0.1:5433:5432"),
@@ -589,7 +591,7 @@ def test_generator_accepts_an_explicit_data_directory(generator_repo: Path) -> N
         ("docker-compose.yml", ("hermes-web", "hermes-gateway"), False),
         (
             "docker-compose.upstream.yml",
-            ("hermes-web", "hermes-gateway"),
+            ("hermes-gateway",),
             False,
         ),
         ("docker-compose.windows.yml", ("gateway", "dashboard"), True),

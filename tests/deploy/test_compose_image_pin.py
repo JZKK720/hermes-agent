@@ -10,7 +10,7 @@ EXPECTED = (
 )
 COMPOSE_HERMES_SERVICES = (
     ("docker-compose.yml", ("security-migrate", "hermes-web", "hermes-gateway")),
-    ("docker-compose.upstream.yml", ("security-migrate", "hermes-web", "hermes-gateway")),
+    ("docker-compose.upstream.yml", ("security-migrate", "hermes-gateway")),
     ("docker-compose.windows.yml", ("security-migrate", "gateway", "dashboard")),
 )
 COMPOSE_GATEWAY_SERVICES = (
@@ -18,11 +18,14 @@ COMPOSE_GATEWAY_SERVICES = (
     ("docker-compose.upstream.yml", "hermes-gateway"),
     ("docker-compose.windows.yml", "gateway"),
 )
-WEB_HEALTHCHECK_COMPOSE_FILES = (
-    "docker-compose.yml",
-    "docker-compose.upstream.yml",
-)
+# docker-compose.yml still runs a separate dashboard container; the upstream lane
+# serves the Webapp from the gateway listener instead (plan 015).
+WEB_HEALTHCHECK_COMPOSE_FILES = ("docker-compose.yml",)
 WEB_HEALTHCHECK_URL = "http://127.0.0.1:9119/api/health"
+#: Lane where the gateway's own listener serves the Webapp, so the dashboard
+#: container (and its relayed /api/ws) must not come back.
+GATEWAY_WEBAPP_LANE = "docker-compose.upstream.yml"
+WEBAPP_PORT_PUBLISH = "127.0.0.1:9119:9119"
 
 
 def test_all_compose_lanes_pin_same_hermes_digest() -> None:
@@ -83,3 +86,30 @@ def test_web_healthcheck_probes_local_health_endpoint() -> None:
         assert "/api/status" not in rendered, (
             f"{name}: hermes-web healthcheck must not probe /api/status"
         )
+
+
+def test_gateway_webapp_lane_serves_9119_from_the_gateway() -> None:
+    """The upstream lane must not reintroduce the separate dashboard container.
+
+    `hermes dashboard` relays /api/ws to the gateway's private loopback listener,
+    an OS-assigned port inside the gateway's own network namespace. A bridge
+    sibling cannot reach that address, so the browser showed "gateway sidecar
+    disconnected — gave up after 5 attempts". Serving the Webapp from the gateway
+    listener answers /api/ws in process. See plan 015.
+    """
+    yaml = YAML(typ="safe")
+    compose = yaml.load((ROOT / GATEWAY_WEBAPP_LANE).read_text(encoding="utf-8"))
+    services = compose["services"]
+
+    assert "hermes-web" not in services, (
+        f"{GATEWAY_WEBAPP_LANE} still declares a hermes-web dashboard container, whose "
+        "/api/ws relay cannot reach the gateway across a bridge network"
+    )
+    assert WEBAPP_PORT_PUBLISH in services["hermes-gateway"]["ports"], (
+        f"{GATEWAY_WEBAPP_LANE}: hermes-gateway does not publish {WEBAPP_PORT_PUBLISH}, so the "
+        "Webapp it serves on webapp.port is unreachable from the host"
+    )
+    depends = services["hermes-gateway"].get("depends_on") or {}
+    assert "hermes-web" not in depends, (
+        f"{GATEWAY_WEBAPP_LANE}: hermes-gateway still depends on the removed hermes-web service"
+    )
