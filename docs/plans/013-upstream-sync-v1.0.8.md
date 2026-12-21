@@ -1,6 +1,6 @@
 # Plan 013 — Upstream sync to `v1.0.8` and GHCR revision
 
-Status: **merge executed on `sync/upstream-20261221`; image re-pin pending a CI build**
+Status: **complete — merged as PR #13 (`cff15ac2`), image published and deployed**
 Scope: fork `JZKK720/hermes-agent` ⇄ upstream `NousResearch/hermes-agent`, plus the
 three-container Docker Compose stack running the fork GHCR image.
 
@@ -198,39 +198,41 @@ pulling `upstream/main` now.
 
 | Tag | Digest | Notes |
 |---|---|---|
-| `v1.0.6-130.g2e11a6a` | `sha256:c69063c4…9c01` | **newest**; equals `latest`; built from `origin/main` |
-| `v1.0.6-129.gb4eb67b` | `sha256:2fcb52b2…42b2` | the **current compose pin** |
-| `sha-aa4f01a` | `sha256:68bb4f06…ff664` | what the **running containers** use (9 days old) |
+| `v1.0.8-134.gcff15ac` | `sha256:bb637a09…94aec` | **current**; equals `latest`, `main`, `sha-cff15ac` |
+| `v1.0.6-130.g2e11a6a` | `sha256:c69063c4…9c01` | previous `latest` |
+| `v1.0.6-129.gb4eb67b` | `sha256:2fcb52b2…42b2` | the old compose pin |
+| `sha-aa4f01a` | `sha256:68bb4f06…ff664` | what the containers ran before this sync |
 
-Three drifts exist at once and need not be fixed together:
+Before this sync three drifts existed at once: the running containers were on
+`sha-aa4f01a`, the compose pins named `v1.0.6-129.gb4eb67b`, and the repo tree was ahead of
+both. All three are now on `v1.0.8-134.gcff15ac`.
 
-1. **Running containers** (`hermes-gateway`, `hermes-web`) still run `sha-aa4f01a`.
-2. **Compose pins** name `v1.0.6-129.gb4eb67b`, one build behind `latest`.
-3. **The repo tree** is now the `v1.0.8` merge, which no image represents at all.
+Note the tag name also proves the fix in §8's third open item: the stamp reads `1.0.8`,
+so the published identity finally names the release the tree contains. The `1.0.6`
+prefix on the two older tags was the mislabel.
 
-### Steps
+### Steps (all executed)
 
 1. **Push and merge the sync branch** — `sync/upstream-20261221` (131 ahead / 0 behind
    `v1.0.8`) as a *merge* commit, never a squash, so the upstream ancestry survives.
    This is the failure mode that cost PR #11 its ancestry and produced the bogus
-   "261 conflicts" reading.
+   "261 conflicts" reading. → **PR #13, merged `cff15ac2`**; `git merge-base
+   --is-ancestor v1.0.8 origin/main` → exit 0.
 2. **Let `fork-ghcr-publish.yml` build.** It triggers on push to `main`; the workflow
-   derives the version tag from the install stamp (`scripts/releases/distance.py`), so
-   the pushed tree will stamp as a `1.0.8+<distance>.g<sha>` identity and tag
-   accordingly. Dispatch manually from the Actions tab if the push trigger does not fire
-   (recorded in the workflow as historically unreliable on this fork).
-3. **Read the published digest** from the run's step summary, then pin **all four**
-   places in one commit:
-   - `docker-compose.yml` (both hermes services)
-   - `docker-compose.upstream.yml` (both hermes services)
-   - `docker-compose.windows.yml` (both hermes services)
-   - `tests/deploy/test_compose_image_pin.py::EXPECTED`
-   - `README.md` "Voice Runtime Model" paragraph
+   derives the version tag from the install stamp (`scripts/releases/distance.py`).
+   → push trigger fired (run `50757175044`, success) and published
+   `v1.0.8-134.gcff15ac` + `sha-cff15ac`, both `sha256:bb637a09…794aec`.
+3. **Pin the published digest** in every place that carries it — one commit
+   (`a25fa81a72`): the three compose lanes, `tests/deploy/test_compose_image_pin.py`,
+   `test_compose_security.py`, `test_deploy_security_migrations.py`, the two deploy
+   scripts (which hardcode the image rather than inheriting the compose default),
+   `README.md`, `INSTALL.md`, and the instruction/skill docs that quote the pin.
 4. **Deploy** with the pinned fork-image lane:
    ```bash
    docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
    ```
-5. **Smoke test** (see §7).
+   → succeeded after repairing the corrupt `data/config.yaml` (§7).
+5. **Smoke test** → §7, all green.
 
 ### Data that must be preserved
 
@@ -242,7 +244,55 @@ deployed `data/config.yaml` is at `_config_version: 54`; the runtime migrates it
 on boot, and v60's LSP reset will **not** clear its `lsp.enabled: true` because the file
 is already stamped.
 
-## 7. Smoke test
+## 7. Smoke test — executed
+
+The stack was deployed and verified on 2026-12-21.
+
+```bash
+docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
+```
+
+| Check | Result |
+|---|---|
+| Image in all three containers | `v1.0.8-134.gcff15ac@sha256:bb637a09…794aec` |
+| `hermes --version` in the image | `v1.0.8+134.gcff15ac`, upstream `cff15ac2` |
+| Dashboard `/api/health` | `{"ok":true,"version":"1.0.8","displayVersion":"1.0.8+134","commit":"cff15ac2…"}` |
+| API `/health` | `{"status":"ok","platform":"hermes-agent","version":"1.0.8"}` |
+| API `/v1/models` | `200` |
+| Fork-only `/v1/audio/speech` | `200`, 11,232 bytes, `audio/mpeg` |
+| Fork-only `/v1/audio/transcriptions` | `400` (route exists — not `404`) |
+| Weixin | catalog plugin `weixin 2.0.3`, enabled in both containers |
+| Containers | gateway healthy, web healthy, postgres healthy |
+
+### Two pre-existing defects surfaced during deploy
+
+**The `security-migrate` preflight refused `data/config.yaml`.** The file contained
+`enabled: trueplatform_toolsets:` — a missing newline, so the YAML did not parse
+(`ScannerError: mapping values are not allowed here`, line 665). Neither
+`docker/migrate-deployment-security.py` nor `docker/hermes-config.yaml` writes that key,
+so a runtime config writer appended `platform_toolsets` without a trailing newline. The
+previous image never parsed the file at startup; the new preflight does, which is why a
+latent corruption became a hard stop. Repaired (backup taken); the config now parses with
+71 top-level keys, `_config_version: 54`, and `lsp.enabled: true` preserved as predicted
+in §3a.
+
+**A stale `HERMES_FORK_IMAGE` in the untracked root `.env`** pinned the stack to
+`sha-aa4f01a`. Because `.env` is gitignored it never followed the compose default, so the
+running containers stayed nine days behind the repo's own pin — the drift in §6 item 1.
+Removed, so the compose default now governs the routine path as the skill prescribes.
+
+### Known pre-existing warnings (not regressions)
+
+- `hermes_state` reports `/opt/data/*.db` on a cross-VM filesystem (`virtiofs`/`9p`) and
+  falls back to `journal_mode=DELETE` for the non-WAL databases. This is the documented
+  consequence of a host bind mount on Docker Desktop, not a sync regression.
+- Weixin logs `Session expired; re-authenticate with QR login` — the stored token is
+  stale. That is the `errcode=-14` path the `weixin-reconnect` skill covers; it needs a
+  manual QR re-scan and is unrelated to the image upgrade.
+- Three MCP servers (`codegraph`, `xerj`, `wigolo`) fail to start because their
+  executables are absent inside the container; they park without retrying.
+
+## 7bis. Original smoke-test commands
 
 ```bash
 # 1. Compose files resolve to the new pin
@@ -271,13 +321,20 @@ docker exec hermes-gateway hermes --version
 ## 8. Open strategic items (not in this sync's scope)
 
 - **Retire the fork's core Weixin QR implementation in favour of the catalog plugin.**
-  Upstream now owns that code, and the fork's 566-line session manager plus its dashboard
-  wiring is duplicated maintenance. Needs a migration note for existing credentials
-  (`weixin/accounts/<id>.json` is already the interchange format the plugin reads).
+  Upstream moved Weixin out of core, and the deployed stack now runs the catalog plugin
+  `weixin 2.0.3` — verified enabled in both containers. The fork's 566-line
+  `gateway/platforms/weixin_qr_session.py` plus its dashboard wiring is therefore
+  duplicated maintenance: the plugin already reads the same
+  `weixin/accounts/<id>.json` interchange format, so retirement is a wiring change, not a
+  data migration. Also note the currently stored token is expired; a QR re-scan is needed
+  whether or not this cleanup happens.
 - **Revisit the `--all-extras` choice at the next sync.** It made the fork's voice extras
-  redundant, which is good, but it also means the image now bakes `kittentts`'s sibling
-  extras the fork never asked for. Watch the image size budget.
-- **The `v1.0.6-130.g2e11a6a` tag proves the naming scheme does not track the release.**
-  The stamp says `1.0.6` while the tree contains `v1.0.8`; after this sync the tags should
-  read `1.0.8`. If they do not, the base-version resolution in the stamp step is worth a
-  look before the next sync muddies it further.
+  redundant, which is good, but it also means the image now bakes every non-opt-in extra.
+  Watch the image size budget.
+- **The version-tag naming item is resolved.** `v1.0.8-134.gcff15ac` proves the stamp now
+  names the release the tree contains; the `1.0.6` prefix on the older tags was the
+  mislabel. Keep watching that the prefix tracks the highest reachable release tag.
+- **Fix the config writer that broke the YAML.** A runtime writer appended
+  `platform_toolsets` without a trailing newline, which only surfaced once the
+  `security-migrate` preflight started parsing the file. Worth finding, because the next
+  append can corrupt a different key just as silently.
