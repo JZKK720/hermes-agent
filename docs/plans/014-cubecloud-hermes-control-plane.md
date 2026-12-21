@@ -118,7 +118,8 @@ file has been edited in place since.
 | Workload | Path | Why |
 |---|---|---|
 | Foundry / cubecloud-agent orchestration | **8642** | Stateless HTTP, survives queuing and retries, no CLI binary, survives being called from another process. Already wired: `HERMES_BASE_URL`, matching `HERMES_API_KEY` (verified byte-identical to this repo's `API_SERVER_KEY`), and a live `/v1/stack/status` reporting `hermes: ok`. |
-| Tool-executing turns needing policy | **8642 too**, *after registering the hook* | Same turn loop, so `pre_tool_call` fires. Registering it in `data/config.yaml` covers CLI and API at once; routing to the CLI instead would duplicate the enforcement point. |
+| Tool-executing turns needing cubecloud policy | **cubecloud harness** (per-session `HERMES_HOME`, CLI or native bridge) | The policy hook needs `_OMNIGENT_SESSION_ID`, which only the harness can bake into a per-session wrapper. A static gateway hook would fail open (§4a). |
+| Tool-executing turns needing a static guard | **8642, after registering the hook** | Session-agnostic hooks (allow/deny lists) work here and cover CLI + API at once. |
 | Never | `hermes-native` (tmux) | Injects into an already-running pane; UI bridge only. |
 
 The single prerequisite for the split: **register a `pre_tool_call` hook and set
@@ -126,6 +127,57 @@ The single prerequisite for the split: **register a `pre_tool_call` hook and set
 non-interactive and cannot answer the registration prompt itself
 (`config_defaults.py:1683-1686`). Without that, both paths are unguarded and
 the split buys nothing.
+
+### 4a. Why that prerequisite cannot be a static config edit
+
+A static `hooks:` block is the obvious fix, and it is **not sufficient** for
+cubecloud's policy hook. The hook is per-session, not per-home:
+
+- Session identity reaches the hook through **environment**, not the payload:
+  `hermes_policy_hook.py:41` reads `_OMNIGENT_SESSION_ID`, and line 43 fails
+  open when it is empty.
+- Hermes *does* put `session_id` in the stdin payload
+  (`agent/shell_hooks/wire.py:39`), but this hook never reads it — it uses env
+  only.
+- cubecloud therefore cannot register a static command. It writes a
+  per-session wrapper, `HERMES_HOME/omnigent-policy-hook.sh`, whose
+  `policy_hook_wrapper_script(server_url, session_id, hook_script_path)` bakes
+  that session's id plus a one-shot auth token, and registers *that* file as
+  the hook command (`hermes_native_bridge.py:343-361`). The wrapper is
+  `chmod 0o700` because it carries the secret.
+
+Consequence: a hook registered statically in `/opt/data/config.yaml` would run
+with no `_OMNIGENT_SESSION_ID`, take the fail-open branch, and permit every
+tool call while appearing to be installed. That is worse than no hook, because
+`hermes doctor` would show one configured.
+
+Reachability is not the blocker: the gateway container reaches the policy
+server (`curl http://host.docker.internal:6767/health` → `200`). The blocker is
+that one `HERMES_HOME` serves many Omnigent sessions, so a single hook command
+cannot know which session a turn belongs to.
+
+### 4b. What this means for the recommendation
+
+The split still holds, but the "register one hook and cover both paths" step
+is only viable for a hook that is **session-agnostic** (for example a
+deny-list on tool names, or a static command allow-list). For cubecloud's
+server-side `PHASE_TOOL_CALL` policy — the one that actually knows about
+approvals and per-session state — enforcement has to stay where the session
+lives, which is the harness, not the shared gateway home.
+
+So:
+
+- **Session-agnostic guard** (static allow/deny): register in
+  `data/config.yaml` with `hooks_auto_accept: true`. Covers 8642 and CLI.
+- **Session-scoped policy**: keep on the cubecloud harness path (per-session
+  `HERMES_HOME`), which is what the existing `hermes_executor` and
+  `hermes_native_bridge` already do.
+- **Do not** register cubecloud's wrapper statically — it would fail open.
+
+This is the honest version of the earlier claim: the API path has the hook
+*mechanism*, but the specific policy cubecloud wants cannot simply be moved
+into the gateway's config, because it needs a per-session credential the
+gateway home does not have.
 
 ## 5. Pending compose decision (not applied)
 
