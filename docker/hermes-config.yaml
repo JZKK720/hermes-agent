@@ -110,6 +110,17 @@ display:
 dashboard: {}
 
 # =============================================================================
+# Webapp — served in process by the gateway listener on 9119
+# The upstream compose lane publishes 127.0.0.1:9119 on hermes-gateway instead
+# of running the separate `hermes-web` dashboard container (plan 015).
+# =============================================================================
+webapp:
+  enabled: true
+  host: "0.0.0.0"
+  port: 9119
+  public_url: ""
+
+# =============================================================================
 # Speech-to-Text (STT) — local faster-whisper (baked into Docker image)
 # Used by /v1/audio/transcriptions gateway endpoint and CLI voice.
 # =============================================================================
