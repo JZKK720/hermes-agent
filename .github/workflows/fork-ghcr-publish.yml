@@ -26,11 +26,12 @@ on:
       - 'package-lock.json'
       - 'Dockerfile'
       - 'docker/**'
-      # Compose files carry the deployment wrapper (image ref, mounts,
-      # HERMES_WRITE_SAFE_ROOT). A change there is deployment-relevant even
-      # though it does not alter the image contents, so keep it in scope for
-      # an explicit dispatch. Note these are NOT matched by 'docker/**'.
-      - 'docker-compose*.yml'
+      # docker-compose*.yml is deliberately NOT a push trigger. A change there
+      # does not alter the image contents, and a routine pin commit ("pin the
+      # published vX image digest" edits the image ref in all three lanes)
+      # would otherwise rebuild, mint a new version tag, and require pinning
+      # again — the -198/-199/-200/-204 chase. Rebuild such a change by
+      # dispatching this workflow explicitly: workflow_dispatch ignores paths.
       - 'web/**'
       - 'skills/**'
       - 'optional-mcps/**'
@@ -54,7 +55,47 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  # A routine pin commit ("pin the published vX image digest") rewrites the
+  # image reference in the compose lanes, the deploy scripts, the pin tests and
+  # the docs. It changes no image byte, yet it matched the push `paths` filter
+  # (docker/**, **/*.py), so each pin minted another version tag (-198, -199,
+  # -200, -204) and had to be pinned again. Gate the build on the changed set
+  # so a pin-only push publishes nothing new.
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.pin.outputs.build }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect a pin-only push
+        id: pin
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^ HEAD 2>/dev/null || true)"
+          all_pin=true
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            case "$path" in
+              docker-compose*.yml|docker/deploy*.ps1|docker/deploy.sh|tests/deploy/*.py|README.md|INSTALL.md|.github/instructions/*|.github/skills/*|docs/plans/*) ;;
+              *) all_pin=false ;;
+            esac
+          done <<< "$changed"
+          # An empty diff means the comparison failed (e.g. a shallow clone with
+          # no parent): build rather than silently skip a real change.
+          if [ -z "$changed" ]; then all_pin=false; fi
+          if [ "$all_pin" = "true" ]; then build=false; else build=true; fi
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+
   build-and-push:
+    needs: guard
+    if: needs.guard.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
