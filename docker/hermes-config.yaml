@@ -2,7 +2,7 @@
 # Auto-copied to data/config.yaml on first container start.
 # Edit data/config.yaml directly after first run.
 
-_config_version: 60
+_config_version: 61
 
 # =============================================================================
 # Model — Ollama (local)
