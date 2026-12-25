@@ -13,7 +13,7 @@ applyTo:
 # Quick Deploy from Fork
 
 This fork's canonical deployment path is the fork's published GHCR image
-(`ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad`) — built from the fork's source
+(`ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff`) — built from the fork's source
 (upstream + Weixin QR onboarding + dashboard auth) via the
 `fork-ghcr-publish.yml` GitHub Actions workflow.
 The pin is the default after checkout; `HERMES_FORK_IMAGE` is for explicit

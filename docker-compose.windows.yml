@@ -19,7 +19,7 @@
 #
 services:
   security-migrate:
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
     pull_policy: always
     restart: "no"
     entrypoint: []
@@ -35,7 +35,7 @@ services:
   gateway:
     # Fork GHCR image — includes Weixin QR onboarding + dashboard auth fixes.
     # Override with HERMES_FORK_IMAGE to use a different image (e.g. upstream Docker Hub).
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
     container_name: hermes
     restart: unless-stopped
     volumes:
@@ -61,7 +61,7 @@ services:
         condition: service_completed_successfully
 
   dashboard:
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
     container_name: hermes-dashboard
     restart: unless-stopped
     depends_on:

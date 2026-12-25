@@ -40,7 +40,7 @@
 # - edge-tts and piper-tts are runtime-wired packages, not part of a repo-local build lane.
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 x-hermes-common: &hermes-common
-  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad}
+  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
   pull_policy: always
   restart: unless-stopped
   volumes:
@@ -81,7 +81,7 @@ x-hermes-common: &hermes-common
 
 services:
   security-migrate:
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-204.ged3a0cf@sha256:8fef6067433d6e11efcaa84f0361b79f51e43f211fa3f498b17d9e14e675d8ad}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
     pull_policy: always
     restart: "no"
     entrypoint: []
