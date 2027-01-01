@@ -39,7 +39,7 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 ```
 
 This resolves the immutable
-`ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff`
+`ghcr.io/jzkk720/hermes-agent:v1.1.1-209.g96a3631@sha256:6ba777831bacee95e7637c2890afc2bfa0e1421072661708df8e263d3f1ea249`
 pin from the checked-out Compose file and recreates all containers while
 preserving `data/.env`, `data/config.yaml`, sessions, memories, and the
 PostgreSQL volume. The workflow publishes newer images from `main`, but a new
