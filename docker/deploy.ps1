@@ -33,7 +33,7 @@ $ErrorActionPreference = 'Stop'
 $RepoUrl = 'https://github.com/JZKK720/hermes-agent.git'
 $RepoDir = 'hermes-agent'
 $ComposeFile = 'docker-compose.windows.yml'
-$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c'
+$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d'
 $RequiredCredentialKeys = @(
     'API_SERVER_KEY',
     'HERMES_DASHBOARD_BASIC_AUTH_USERNAME',

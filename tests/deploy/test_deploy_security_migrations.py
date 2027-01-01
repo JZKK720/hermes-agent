@@ -15,8 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PINNED_IMAGE = (
-    "ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1"
-    "@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c"
+    "ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b"
+    "@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d"
 )
 CANONICAL_CREDENTIALS = {
     "API_SERVER_KEY": "a" * 64,

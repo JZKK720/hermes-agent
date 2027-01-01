@@ -32,7 +32,7 @@ applyTo:
 
 ## Evaluating Upstream Images
 
-- All three Compose lanes default to the same immutable fork image, `ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c`. `HERMES_FORK_IMAGE` remains an explicit override for image testing; leaving it unset must resolve to the pinned tag and digest rather than `latest`.
+- All three Compose lanes default to the same immutable fork image, `ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d`. `HERMES_FORK_IMAGE` remains an explicit override for image testing; leaving it unset must resolve to the pinned tag and digest rather than `latest`.
 - The fork publishes its own GHCR image via [fork-ghcr-publish workflow](../workflows/fork-ghcr-publish.yml), which builds from the fork's source (upstream + Weixin QR onboarding + dashboard auth) on every push to main. Publishing a newer image does not advance the deployment pin automatically.
 - When advancing the fork image, update `docker-compose.yml`, `docker-compose.upstream.yml`, `docker-compose.windows.yml`, `tests/deploy/test_compose_image_pin.py`, and the active operator docs/instructions that state the pin (`README.md`, `INSTALL.md`, `quick-deploy.instructions.md`, `fork-sync-update.instructions.md`, and `docker-deployment-docs.instructions.md`) together. Keep both the source tag and digest, then run the canonical image-pin test plus `docker compose config --quiet` and `docker compose config --images` for every lane.
 - Preserve loopback-only host publication of the authenticated gateway:
