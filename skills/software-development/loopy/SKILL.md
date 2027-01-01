@@ -1,6 +1,6 @@
 ---
 name: loopy
-description: 'Discover, find, compare, audit, repair, adapt, craft, run, debrief, save, and prepare repeatable AI-agent loops. Use when analyzing code for recurring work, finding published loops, or turning goals into bounded loops.'
+description: 'Find, craft, run, and audit repeatable agent loops.'
 version: 1.0.0
 author: Hermes Agent (adapted from cobusgreyling/loop-engineering)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [loops, automation, workflow, recurring-tasks, feedback]
-    related_skills: [loop-engineering, self-learning, cronjob]
+    related_skills: [loop-engineering, self-learning]
 ---
 
 # Loopy

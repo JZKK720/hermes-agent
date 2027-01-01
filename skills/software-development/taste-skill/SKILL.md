@@ -1,6 +1,6 @@
 ---
 name: taste-skill
-description: "Anti-slop frontend design skill for landing pages, portfolios, and redesigns. Reads the brief, infers the right design direction, and ships interfaces that don't look templated."
+description: 'Build anti-slop landing pages, portfolios, and redesigns.'
 version: 1.0.0
 author: Hermes Agent (adapted from tasteskill)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [design, frontend, UI, landing-page, portfolio, anti-slop]
-    related_skills: [hallmark, design-md-library, baseline-ui]
+    related_skills: [hallmark, design-md-library]
 ---
 
 # Taste Skill — Anti-Slop Frontend Design

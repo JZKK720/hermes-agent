@@ -1,6 +1,6 @@
 ---
 name: self-learning
-description: "Capture hard-won workflows as reusable skills. Use after debugging, discovering project facts, or when the user says 'remember this'. Complements the Hermes curator system."
+description: 'Capture hard-won workflows as reusable skills.'
 version: 1.0.0
 author: Hermes Agent (adapted from kulaxyz/self-learning)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [meta, skills, learning, workflow, knowledge, curator]
-    related_skills: [writing-skills, hermes-agent-skill-authoring]
+    related_skills: []
 ---
 
 # Self-Learning: Harvest Golden Paths into Skills

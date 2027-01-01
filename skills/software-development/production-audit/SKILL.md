@@ -1,6 +1,6 @@
 ---
 name: production-audit
-description: "Local-evidence production readiness audit for shipped apps, pre-launch reviews, and post-merge checks. Use when asking 'is this production-ready', 'what breaks in prod', or before a launch."
+description: "Audit an app's production readiness with local evidence."
 version: 1.0.0
 author: Hermes Agent (adapted from community)
 license: MIT

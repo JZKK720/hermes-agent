@@ -1,6 +1,6 @@
 ---
 name: ponytail
-description: "Force the laziest solution that actually works — YAGNI enforcement. Use when the user says 'be lazy', 'simplest solution', 'minimal solution', 'yagni', 'do less', or complains about over-engineering. Supports lite/full/ultra intensity."
+description: 'Use the simplest working solution and enforce YAGNI.'
 version: 1.0.0
 author: Hermes Agent (adapted from community)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [simplicity, YAGNI, minimalism, efficiency]
-    related_skills: [karpathy-guidelines, code-simplification]
+    related_skills: [karpathy-guidelines, simplify-code]
 ---
 
 # Ponytail

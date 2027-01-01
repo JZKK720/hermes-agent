@@ -1,6 +1,6 @@
 ---
 name: design-md-library
-description: "Curated library of 74 real-world DESIGN.md files (Apple, Stripe, Linear, Vercel, Notion, Airbnb, etc.). Use when the user wants a design system, says 'make it look like [brand]', or asks for design tokens/colors/typography for a named brand."
+description: 'Find real design systems from the DESIGN.md library.'
 version: 1.0.0
 author: Hermes Agent (adapted from VoltAgent/awesome-design-md, MIT)
 license: MIT

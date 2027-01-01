@@ -1,6 +1,6 @@
 ---
 name: writing-plans
-description: 'Write comprehensive implementation plans from specs. Use when you have a spec or requirements for a multi-step task, before touching code.'
+description: 'Turn a spec into a checkpointed implementation plan.'
 version: 1.0.0
 author: Hermes Agent (adapted from obra/superpowers)
 license: MIT

@@ -1,6 +1,6 @@
 ---
 name: agent-self-evaluation
-description: 'Self-rate output on 5 axes (accuracy, completeness, clarity, actionability, conciseness) after completing non-trivial tasks. Produces a structured 1-5 scorecard with improvement suggestions.'
+description: 'Score completed work and suggest improvements.'
 version: 1.0.0
 author: Hermes Agent (adapted from ECC)
 license: MIT

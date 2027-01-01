@@ -1,6 +1,6 @@
 ---
 name: doubt-driven-development
-description: 'Fresh-context adversarial review before non-trivial decisions stand. Use when correctness matters more than speed, in unfamiliar code, high-stakes changes, or when a confident output would be cheaper to verify now than debug later.'
+description: 'Adversarially verify high-stakes engineering decisions.'
 version: 1.0.0
 author: Hermes Agent (adapted from community)
 license: MIT

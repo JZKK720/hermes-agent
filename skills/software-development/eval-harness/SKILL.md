@@ -1,6 +1,6 @@
 ---
 name: eval-harness
-description: 'Formal evaluation framework implementing eval-driven development (EDD). Use when setting up evals, defining pass/fail criteria, measuring agent reliability with pass@k metrics, or creating regression test suites.'
+description: 'Design evals and measure agent reliability.'
 version: 1.0.0
 author: Hermes Agent (adapted from ECC)
 license: MIT

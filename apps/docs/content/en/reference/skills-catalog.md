@@ -42,6 +42,7 @@ If a skill is missing from this list but present in the repo, the catalog is reg
 | [`manim-video`](../user-guide/skills/bundled/creative/creative-manim-video.md) | Manim CE animations: 3Blue1Brown math/algo videos. | `creative/manim-video` |
 | [`p5js`](../user-guide/skills/bundled/creative/creative-p5js.md) | p5.js sketches: gen art, shaders, interactive, 3D. | `creative/p5js` |
 | [`popular-web-designs`](../user-guide/skills/bundled/creative/creative-popular-web-designs.md) | 54 real design systems (Stripe, Linear, Vercel) as HTML/CSS. | `creative/popular-web-designs` |
+| [`sculta`](../user-guide/skills/bundled/creative/creative-sculta.md) | Use for 3D CAD, mesh, and engineering blueprint tasks. | `creative/sculta` |
 | [`songwriting-and-ai-music`](../user-guide/skills/bundled/creative/creative-songwriting-and-ai-music.md) | Songwriting craft and Suno AI music prompts. | `creative/songwriting-and-ai-music` |
 
 ## devops
@@ -100,14 +101,39 @@ If a skill is missing from this list but present in the repo, the catalog is reg
 
 | Skill | Description | Path |
 |-------|-------------|------|
+| [`agent-reach`](../user-guide/skills/bundled/software-development/software-development-agent-reach.md) | Use for cross-platform web and social research. | `software-development/agent-reach` |
+| [`agent-self-evaluation`](../user-guide/skills/bundled/software-development/software-development-agent-self-evaluation.md) | Score completed work and suggest improvements. | `software-development/agent-self-evaluation` |
+| [`blueprint`](../user-guide/skills/bundled/software-development/software-development-blueprint.md) | Plan multi-session and multi-agent engineering work. | `software-development/blueprint` |
+| [`ci-fix`](../user-guide/skills/bundled/software-development/software-development-ci-fix.md) | Diagnose and fix GitHub Actions failures. | `software-development/ci-fix` |
 | [`codebase-inspection`](../user-guide/skills/bundled/software-development/software-development-codebase-inspection.md) | Inspect codebases w/ pygount: LOC, languages, ratios. | `software-development/codebase-inspection` |
+| [`codebase-onboarding`](../user-guide/skills/bundled/software-development/software-development-codebase-onboarding.md) | Create an onboarding guide for an unfamiliar codebase. | `software-development/codebase-onboarding` |
+| [`create-pull-request`](../user-guide/skills/bundled/software-development/software-development-create-pull-request.md) | Use to create a GitHub pull request for existing changes. | `software-development/create-pull-request` |
+| [`design-md-library`](../user-guide/skills/bundled/software-development/software-development-design-md-library.md) | Find real design systems from the DESIGN.md library. | `software-development/design-md-library` |
 | [`dogfood`](../user-guide/skills/bundled/software-development/software-development-dogfood.md) | Exploratory QA of web apps: find bugs, evidence, reports. | `software-development/dogfood` |
+| [`doubt-driven-development`](../user-guide/skills/bundled/software-development/software-development-doubt-driven-development.md) | Adversarially verify high-stakes engineering decisions. | `software-development/doubt-driven-development` |
+| [`eval-harness`](../user-guide/skills/bundled/software-development/software-development-eval-harness.md) | Design evals and measure agent reliability. | `software-development/eval-harness` |
+| [`executing-plans`](../user-guide/skills/bundled/software-development/software-development-executing-plans.md) | Execute a written plan in checkpointed tasks. | `software-development/executing-plans` |
 | [`github`](../user-guide/skills/bundled/software-development/software-development-github.md) | GitHub via gh CLI: PRs, issues, reviews, repos, auth. | `software-development/github` |
+| [`gstack-review`](../user-guide/skills/bundled/software-development/software-development-gstack-review.md) | Review a PR or diff with pre-landing quality checks. | `software-development/gstack-review` |
+| [`hallmark`](../user-guide/skills/bundled/software-development/software-development-hallmark.md) | Build or audit distinctive anti-slop frontend designs. | `software-development/hallmark` |
+| [`idea-to-design`](../user-guide/skills/bundled/software-development/software-development-idea-to-design.md) | Explore a feature design before implementation. | `software-development/idea-to-design` |
+| [`incremental-implementation`](../user-guide/skills/bundled/software-development/software-development-incremental-implementation.md) | Implement multi-file changes in small verified steps. | `software-development/incremental-implementation` |
+| [`karpathy-guidelines`](../user-guide/skills/bundled/software-development/software-development-karpathy-guidelines.md) | Write, review, or refactor code with surgical simplicity. | `software-development/karpathy-guidelines` |
+| [`loop-engineering`](../user-guide/skills/bundled/software-development/software-development-loop-engineering.md) | Design and operate recurring agent automation loops. | `software-development/loop-engineering` |
+| [`loopy`](../user-guide/skills/bundled/software-development/software-development-loopy.md) | Find, craft, run, and audit repeatable agent loops. | `software-development/loopy` |
+| [`ponytail`](../user-guide/skills/bundled/software-development/software-development-ponytail.md) | Use the simplest working solution and enforce YAGNI. | `software-development/ponytail` |
+| [`production-audit`](../user-guide/skills/bundled/software-development/software-development-production-audit.md) | Audit an app's production readiness with local evidence. | `software-development/production-audit` |
 | [`requesting-code-review`](../user-guide/skills/bundled/software-development/software-development-requesting-code-review.md) | Pre-commit review: security scan, quality gates, auto-fix. | `software-development/requesting-code-review` |
+| [`safety-guard`](../user-guide/skills/bundled/software-development/software-development-safety-guard.md) | Prevent destructive operations in autonomous sessions. | `software-development/safety-guard` |
+| [`self-learning`](../user-guide/skills/bundled/software-development/software-development-self-learning.md) | Capture hard-won workflows as reusable skills. | `software-development/self-learning` |
 | [`simplify-code`](../user-guide/skills/bundled/software-development/software-development-simplify-code.md) | Parallel 4-agent cleanup of recent code changes. | `software-development/simplify-code` |
+| [`spec-driven-development`](../user-guide/skills/bundled/software-development/software-development-spec-driven-development.md) | Turn unclear or significant work into a written spec. | `software-development/spec-driven-development` |
 | [`spike`](../user-guide/skills/bundled/software-development/software-development-spike.md) | Throwaway experiments to validate an idea before build. | `software-development/spike` |
 | [`systematic-debugging`](../user-guide/skills/bundled/software-development/software-development-systematic-debugging.md) | 4-phase root cause debugging: understand bugs before fixing. | `software-development/systematic-debugging` |
+| [`taste-skill`](../user-guide/skills/bundled/software-development/software-development-taste-skill.md) | Build anti-slop landing pages, portfolios, and redesigns. | `software-development/taste-skill` |
 | [`test-driven-development`](../user-guide/skills/bundled/software-development/software-development-test-driven-development.md) | TDD: enforce RED-GREEN-REFACTOR, tests before code. | `software-development/test-driven-development` |
+| [`verification-loop`](../user-guide/skills/bundled/software-development/software-development-verification-loop.md) | Verify builds, tests, security, and diffs before landing. | `software-development/verification-loop` |
+| [`writing-plans`](../user-guide/skills/bundled/software-development/software-development-writing-plans.md) | Turn a spec into a checkpointed implementation plan. | `software-development/writing-plans` |
 
 ## web
 

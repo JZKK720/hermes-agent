@@ -1,6 +1,6 @@
 ---
 name: loop-engineering
-description: 'Design, scaffold, audit, and operate agent loops — scheduled automations that prompt agents on your behalf. Use when setting up automated workflows like daily triage, PR babysitter, CI sweeper, or dependency sweeper.'
+description: 'Design and operate recurring agent automation loops.'
 version: 1.0.0
 author: Hermes Agent (adapted from cobusgreyling/loop-engineering)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [loops, automation, scheduling, infrastructure, governance]
-    related_skills: [loopy, cronjob, self-learning, safety-guard]
+    related_skills: [loopy, self-learning, safety-guard]
 ---
 
 # Loop Engineering

@@ -1,6 +1,6 @@
 ---
 name: safety-guard
-description: 'Prevent destructive operations when working on production systems or running agents autonomously. Use for cron jobs, kanban workers, and unattended agent sessions.'
+description: 'Prevent destructive operations in autonomous sessions.'
 version: 1.0.0
 author: Hermes Agent (adapted from ECC)
 license: MIT

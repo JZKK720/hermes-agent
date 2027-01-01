@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -72,6 +72,15 @@ def test_tilde_fenced_box_is_wrapped(gen_module):
     body = "~~~\n│ box │\n~~~"
     result = gen_module.mdx_escape_body(body)
     assert "<!-- ascii-guard-ignore -->" in result
+
+
+def test_derive_skill_meta_uses_posix_paths_on_windows(gen_module):
+    source = PureWindowsPath("C:/repo/skills")
+    skill = source / "creative" / "sculta" / "SKILL.md"
+
+    meta = gen_module.derive_skill_meta(skill, source, "bundled")
+
+    assert meta["rel_path"] == "creative/sculta"
 
 
 # ---------------------------------------------------------------------------

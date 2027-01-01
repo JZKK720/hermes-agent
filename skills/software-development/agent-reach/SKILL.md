@@ -1,6 +1,6 @@
 ---
 name: agent-reach
-description: '15-platform internet research router: Twitter/X, Reddit, XiaoHongShu, Bilibili, YouTube, LinkedIn, GitHub, V2EX, RSS, and more. Use when researching topics across social platforms, searching for discussions, or looking up anything on the web beyond basic search.'
+description: 'Use for cross-platform web and social research.'
 version: 1.0.0
 author: Hermes Agent (adapted from Panniantong/Agent-Reach)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [research, social-media, web, search, platforms, twitter, reddit, youtube]
-    related_skills: [web_search, web_extract]
+    related_skills: [grounded-citations]
 ---
 
 # Agent Reach — Internet Capability Router

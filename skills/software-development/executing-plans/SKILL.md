@@ -1,6 +1,6 @@
 ---
 name: executing-plans
-description: 'Execute a written implementation plan task-by-task with review checkpoints. Use when you have a plan and are ready to implement.'
+description: 'Execute a written plan in checkpointed tasks.'
 version: 1.0.0
 author: Hermes Agent (adapted from obra/superpowers)
 license: MIT

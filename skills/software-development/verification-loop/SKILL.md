@@ -1,6 +1,6 @@
 ---
 name: verification-loop
-description: 'Comprehensive verification system: build, types, lint, tests, security, diff review. Use after completing features, before PRs, or after refactoring.'
+description: 'Verify builds, tests, security, and diffs before landing.'
 version: 1.0.0
 author: Hermes Agent (adapted from ECC)
 license: MIT

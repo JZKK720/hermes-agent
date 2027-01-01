@@ -1,6 +1,6 @@
 ---
 name: idea-to-design
-description: 'Collaborative design dialogue before any implementation. Use before creating features, building components, adding functionality, or modifying behavior. Hard gate: no code until design is approved.'
+description: 'Explore a feature design before implementation.'
 version: 1.0.0
 author: Hermes Agent (adapted from obra/superpowers brainstorming)
 license: MIT

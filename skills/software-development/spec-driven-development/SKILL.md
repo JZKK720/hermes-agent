@@ -1,6 +1,6 @@
 ---
 name: spec-driven-development
-description: 'Creates specs before coding. Use when starting a new project, feature, or significant change and no specification exists yet. Use when requirements are unclear, ambiguous, or only exist as a vague idea.'
+description: 'Turn unclear or significant work into a written spec.'
 version: 1.0.0
 author: Hermes Agent (adapted from agent-skills)
 license: MIT

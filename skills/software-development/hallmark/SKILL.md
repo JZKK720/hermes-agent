@@ -1,6 +1,6 @@
 ---
 name: hallmark
-description: 'Anti-AI-slop design skill for greenfield pages, audits, redesigns, and design extraction. Use when building new apps, landing pages, redesigning, or invoking hallmark by name.'
+description: 'Build or audit distinctive anti-slop frontend designs.'
 version: 1.1.0
 author: Hermes Agent (adapted from hallmark)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [design, UI, frontend, landing-page, anti-slop, redesign, audit]
-    related_skills: [design-md-library, popular-web-designs, baseline-ui, taste-skill]
+    related_skills: [design-md-library, popular-web-designs, taste-skill]
 ---
 
 # Hallmark

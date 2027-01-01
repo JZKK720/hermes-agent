@@ -1,6 +1,6 @@
 ---
 name: codebase-onboarding
-description: 'Analyze an unfamiliar codebase and generate a structured onboarding guide with architecture map, key entry points, conventions, and a starter guide. Use when joining a new project or exploring a repo for the first time.'
+description: 'Create an onboarding guide for an unfamiliar codebase.'
 version: 1.0.0
 author: Hermes Agent (adapted from ECC)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [onboarding, architecture, codebase, documentation]
-    related_skills: [repo-scan, code-tour, blueprint]
+    related_skills: [codebase-inspection, blueprint]
 ---
 
 # Codebase Onboarding

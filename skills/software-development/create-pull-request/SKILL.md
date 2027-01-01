@@ -1,6 +1,6 @@
 ---
 name: create-pull-request
-description: 'Create a GitHub pull request following project conventions. Use when asked to create a PR, submit changes for review, or open a pull request.'
+description: 'Use to create a GitHub pull request for existing changes.'
 version: 1.0.0
 author: Hermes Agent (adapted from oz-skills)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [GitHub, PR, pull-request, git, collaboration]
-    related_skills: [github-pr-workflow, github-code-review, gstack-review, ci-fix]
+    related_skills: [github, gstack-review, ci-fix]
 ---
 
 # Create Pull Request

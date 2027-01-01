@@ -1,6 +1,6 @@
 ---
 name: gstack-review
-description: 'Pre-landing PR review with structural-issue checklist + 8 specialist lenses. Use when asked to review a PR, code review, check diff, or pre-landing review.'
+description: 'Review a PR or diff with pre-landing quality checks.'
 version: 1.0.0
 author: Hermes Agent (adapted from garrytan/gstack, MIT)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [code-review, PR, quality, security, testing, pre-landing]
-    related_skills: [github-code-review, systematic-debugging, test-driven-development]
+    related_skills: [github, systematic-debugging, test-driven-development]
 ---
 
 # gstack-review — Pre-Landing PR Review

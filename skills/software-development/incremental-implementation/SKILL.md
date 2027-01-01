@@ -1,6 +1,6 @@
 ---
 name: incremental-implementation
-description: 'Deliver changes incrementally across files. Use when implementing any feature or change that touches more than one file, or when a task feels too big to land in one step.'
+description: 'Implement multi-file changes in small verified steps.'
 version: 1.0.0
 author: Hermes Agent (adapted from obra/superpowers)
 license: MIT

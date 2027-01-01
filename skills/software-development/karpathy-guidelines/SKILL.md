@@ -1,6 +1,6 @@
 ---
 name: karpathy-guidelines
-description: 'Behavioral guidelines to reduce common LLM coding mistakes: think before coding, simplicity first, surgical changes, goal-driven execution. Use when writing, reviewing, or refactoring code.'
+description: 'Write, review, or refactor code with surgical simplicity.'
 version: 1.0.0
 author: Hermes Agent (adapted from karpathy-guidelines)
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [guidelines, quality, simplicity, coding-standards]
-    related_skills: [ponytail, code-simplification, coding-standards]
+    related_skills: [ponytail, simplify-code]
 ---
 
 # Karpathy Guidelines

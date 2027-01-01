@@ -1,6 +1,6 @@
 ---
 name: blueprint
-description: 'Turn a one-line objective into a step-by-step construction plan for multi-session, multi-agent engineering projects. Each step has a self-contained context brief so a fresh agent can execute it cold.'
+description: 'Plan multi-session and multi-agent engineering work.'
 version: 1.0.0
 author: Hermes Agent (adapted from community)
 license: MIT
