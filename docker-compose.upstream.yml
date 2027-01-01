@@ -15,7 +15,7 @@
 # - Qwen3-TTS remains a separate host-side sidecar reached via host.docker.internal:17494.
 
 x-hermes-common: &hermes-common
-  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-209.g96a3631@sha256:6ba777831bacee95e7637c2890afc2bfa0e1421072661708df8e263d3f1ea249}
+  image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c}
   pull_policy: always
   restart: unless-stopped
   volumes:
@@ -57,7 +57,7 @@ x-hermes-common: &hermes-common
 
 services:
   security-migrate:
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-209.g96a3631@sha256:6ba777831bacee95e7637c2890afc2bfa0e1421072661708df8e263d3f1ea249}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c}
     pull_policy: always
     restart: "no"
     entrypoint: []
@@ -182,7 +182,7 @@ services:
   ai-memory-hooks-init:
     # Reuse the Hermes image so PyYAML is guaranteed to be present. Uses the
     # pinned fork image so it never triggers a source build or tag drift.
-    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-209.g96a3631@sha256:6ba777831bacee95e7637c2890afc2bfa0e1421072661708df8e263d3f1ea249}
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-211.g91596d1@sha256:67820195654a2763875053b843f179b94f1cc3e72430a68e24c51d2dfd44e69c}
     restart: "no"
     user: "0:0"
     entrypoint: ["python3"]
