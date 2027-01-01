@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/de
 
 The script clones the repo, seeds `data/.env`, and recreates all services from
 the fork's GHCR-published
-`ghcr.io/jzkk720/hermes-agent:v1.1.3-214.g381b1b6@sha256:c5b4963b8b0720f484b1d089d67ab09e6fbeaf0d7b6284eb30133f6747a31aa0`
+`ghcr.io/jzkk720/hermes-agent:v1.1.3-216.g599ede9@sha256:5ff75b7c4ca99739abdf0e59b2c4cadf8993bffd4530f9a9f0d85ea39f6e9e78`
 image pin with `docker-compose.upstream.yml`. Every `up` runs the one-shot
 `security-migrate` service first and starts web/gateway only after that service
 has generated or validated the deployment credentials and migrated persisted
@@ -332,11 +332,11 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 
 ### Pull fails resolving the pinned fork image
 
-The default reference is `ghcr.io/jzkk720/hermes-agent:v1.1.3-214.g381b1b6@sha256:c5b4963b8b0720f484b1d089d67ab09e6fbeaf0d7b6284eb30133f6747a31aa0`. The fork publishes its own image (with OpenAI `/v1/audio/*` voice routes and fork patches) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
+The default reference is `ghcr.io/jzkk720/hermes-agent:v1.1.3-216.g599ede9@sha256:5ff75b7c4ca99739abdf0e59b2c4cadf8993bffd4530f9a9f0d85ea39f6e9e78`. The fork publishes its own image (with OpenAI `/v1/audio/*` voice routes and fork patches) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
 
 ```bash
 docker login ghcr.io
-docker pull ghcr.io/jzkk720/hermes-agent:v1.1.3-214.g381b1b6@sha256:c5b4963b8b0720f484b1d089d67ab09e6fbeaf0d7b6284eb30133f6747a31aa0
+docker pull ghcr.io/jzkk720/hermes-agent:v1.1.3-216.g599ede9@sha256:5ff75b7c4ca99739abdf0e59b2c4cadf8993bffd4530f9a9f0d85ea39f6e9e78
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 

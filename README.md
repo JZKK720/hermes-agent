@@ -173,7 +173,7 @@ You can still bring your own keys per-tool whenever you want — the gateway is 
 
 ### Voice Runtime Model
 
-The supported Docker runtime uses the immutable `ghcr.io/jzkk720/hermes-agent:v1.1.3-214.g381b1b6@sha256:c5b4963b8b0720f484b1d089d67ab09e6fbeaf0d7b6284eb30133f6747a31aa0` pin for every Hermes container by default. `HERMES_FORK_IMAGE` is an explicit image-testing override; mutable tags are not the default.
+The supported Docker runtime uses the immutable `ghcr.io/jzkk720/hermes-agent:v1.1.3-216.g599ede9@sha256:5ff75b7c4ca99739abdf0e59b2c4cadf8993bffd4530f9a9f0d85ea39f6e9e78` pin for every Hermes container by default. `HERMES_FORK_IMAGE` is an explicit image-testing override; mutable tags are not the default.
 Voice provider choice and the default voice come from mounted `data/config.yaml`, while optional voice packages such as `edge-tts` and `piper-tts` are wired in at runtime.
 `Qwen3-TTS` is not baked into the container image; it runs as a separate host-side sidecar reached at `host.docker.internal:17494`.
 
