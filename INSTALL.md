@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/JZKK720/hermes-agent/main/docker/de
 
 The script clones the repo, seeds `data/.env`, and recreates all services from
 the fork's GHCR-published
-`ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d`
+`ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec`
 image pin with `docker-compose.upstream.yml`. Every `up` runs the one-shot
 `security-migrate` service first and starts web/gateway only after that service
 has generated or validated the deployment credentials and migrated persisted
@@ -332,11 +332,11 @@ docker compose -f docker-compose.upstream.yml up -d --pull always --force-recrea
 
 ### Pull fails resolving the pinned fork image
 
-The default reference is `ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d`. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
+The default reference is `ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec`. The fork publishes its own image (with Weixin QR onboarding + dashboard auth) to GHCR via the `fork-ghcr-publish.yml` workflow. If Docker reports a timeout or `failed to do request: Head ...`, treat it as a GHCR connectivity or auth problem on the machine.
 
 ```bash
 docker login ghcr.io
-docker pull ghcr.io/jzkk720/hermes-agent:v1.1.1-213.g7b1061b@sha256:066cb362c8190f84857bc7e3be3299632be6ea40eb18861780547d565a38899d
+docker pull ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec
 docker compose -f docker-compose.upstream.yml up -d --pull always --force-recreate --remove-orphans
 ```
 
