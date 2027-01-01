@@ -140,12 +140,70 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      ai-memory-hooks-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8642/health'); sys.exit(0 if r.status==200 else 1)"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  # ── Optional ai-memory hook provisioning (runs on EVERY bare `docker compose up`) ──
+  # Gated by AI_MEMORY_HOOKS_ENABLED in .env (default 0). When 1, stages the
+  # arch-native binary from the pinned image and merges hooks + allowlist + marker
+  # into ./data before hermes-gateway starts; when 0, strips ai-memory hooks from
+  # ./data/config.yaml. Replaces the manual hook-editing steps on a fresh ./data.
+  ai-memory-bin-init:
+    image: ${AI_MEMORY_IMAGE_REF:-akitaonrails/ai-memory:3.8.5@sha256:304447d632726c78875ff810d4f37a5099ab1230a82fe3a7a27da0671bbc16fa}
+    restart: "no"
+    # Upstream image defaults to uid 1000; we write into ./data (uid 10000) and
+    # chown back afterwards.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ "$$AI_MEMORY_HOOKS_ENABLED" = "0" ]; then exit 0; fi
+        mkdir -p /opt/data/bin
+        if [ ! -f /opt/data/bin/ai-memory ]; then
+          cp /usr/local/bin/ai-memory /opt/data/bin/ai-memory.tmp
+          chmod 0755 /opt/data/bin/ai-memory.tmp
+          mv /opt/data/bin/ai-memory.tmp /opt/data/bin/ai-memory
+        fi
+        chown 10000:10000 /opt/data/bin /opt/data/bin/ai-memory
+        chmod 0755 /opt/data/bin /opt/data/bin/ai-memory
+        echo "ai-memory binary ready in /opt/data/bin"
+    environment:
+      AI_MEMORY_HOOKS_ENABLED: "${AI_MEMORY_HOOKS_ENABLED:-0}"
+    volumes:
+      - ./data:/opt/data
+
+  ai-memory-hooks-init:
+    # Reuse the Hermes image so PyYAML is guaranteed to be present. Uses the
+    # pinned fork image so it never triggers a source build or tag drift.
+    image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-206.gbb9ee55@sha256:bff46a532ef122b97ba704c1a7936ea701bcba5e21268be152d94115d06262ff}
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["python3"]
+    command:
+      - /opt/ai-memory-hooks.py
+      - --data-dir
+      - /opt/data
+      - --enabled
+      - ${AI_MEMORY_HOOKS_ENABLED:-0}
+      - --hooks-url
+      - ${AI_MEMORY_HOOKS_URL:-http://host.docker.internal:49374}
+      - --workspace
+      - ${AI_MEMORY_HOOKS_WORKSPACE:-default}
+      - --project
+      - ${AI_MEMORY_HOOKS_PROJECT:-cubecloud-agent}
+    volumes:
+      - ./data:/opt/data
+      - ./docker/ai-memory-hooks.py:/opt/ai-memory-hooks.py:ro
+    depends_on:
+      ai-memory-bin-init:
+        condition: service_completed_successfully
 
   postgres:
     image: postgres@sha256:f377d590e5474681d4d7838635031a2b50647923b7abfa803ce9b5ff35d5c663
