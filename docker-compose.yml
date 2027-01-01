@@ -1,7 +1,7 @@
 # Hermes-Agent — Docker Compose (Ollama + PostgreSQL + WeChat)
 #
 # Default compose file for running the local stack against the fork's
-# published GHCR image (includes Weixin QR onboarding + dashboard auth).
+# published GHCR image (includes OpenAI /v1/audio/* voice routes and fork patches).
 #
 # First-run setup:
 #   mkdir -p data
@@ -143,6 +143,8 @@ services:
       - API_SERVER_CORS_ORIGINS=http://localhost:8788,http://host.docker.internal:8788,http://127.0.0.1:5173,http://localhost:5173
       - GATEWAY_ALLOW_ALL_USERS=false
       - WEIXIN_ALLOW_ALL_USERS=0
+      # Avoid HF Xet chunk links that produce broken non-contiguous blobs on NTFS bind mounts.
+      - HF_HUB_DISABLE_XET=1
       # /opt/data is the image default (Dockerfile:396). /workspace MUST be
       # added or agent/file_safety.py denies every write under it — the mount
       # would look correct and fail silently with an "outside

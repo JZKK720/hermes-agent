@@ -22,12 +22,7 @@ Plugins are installed per agent; use `hermes -p <profile> plugins install weixin
 
 ## Setup
 
-Setup is unchanged. Run `hermes gateway setup`, pick **Weixin**, and scan the QR code with WeChat to log in. The wizard saves the iLink credentials to your `.env`.
-
-The JZKK720 Docker fork also keeps the browser-based setup flow: open the dashboard, choose
-**Channels → Weixin / WeChat**, and select **Set up with QR**. That fork-only UI owns the QR
-session and writes credentials in the same profile paths consumed by the official `weixin`
-plugin.
+Run `hermes gateway setup`, pick **Weixin**, and scan the QR code with WeChat to log in. The wizard saves the iLink credentials to your `.env` and `weixin/accounts/`. (In the JZKK720 Docker lane: `docker compose -f docker-compose.upstream.yml run --rm hermes-gateway hermes gateway setup`.)
 
 Every name stays the same: the `WEIXIN_*` environment variables (`WEIXIN_ACCOUNT_ID`, `WEIXIN_TOKEN`, `WEIXIN_BASE_URL`, `WEIXIN_DM_POLICY`, `WEIXIN_HOME_CHANNEL`, ...), the `platforms.weixin` block in `config.yaml`, the saved accounts under `weixin/accounts/` in your Hermes home, and the `hermes-weixin` toolset.
 

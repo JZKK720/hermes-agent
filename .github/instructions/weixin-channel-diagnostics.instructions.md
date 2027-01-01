@@ -1,8 +1,7 @@
 ---
-description: "Use when diagnosing why the WeChat (weixin) channel is not connecting, why the gateway logs 'Session expired; pausing for 10 minutes', why the dashboard shows weixin as disconnected/error, or when the user needs to re-scan the QR code after token expiry. Covers the iLink Bot API base URL, errcode=-14 session expiry, QR re-login via dashboard or CLI, and data/.env credential checks."
+description: "Use when diagnosing why the WeChat (weixin) channel is not connecting, why the gateway logs 'Session expired; pausing for 10 minutes', why the dashboard shows weixin as disconnected/error, or when the user needs to re-scan the QR code after token expiry. Covers the iLink Bot API base URL, errcode=-14 session expiry, CLI QR re-login via hermes gateway setup, and data/.env credential checks."
 name: "Weixin Channel Diagnostics"
 applyTo:
-  - "gateway/platforms/weixin_qr_session.py"
   - "docker/hermes-config.yaml"
   - "docker-compose.upstream.yml"
   - "docker-compose.yml"
@@ -18,10 +17,9 @@ or webhook needed. Most connection failures trace to one of three
 causes: wrong base URL, expired session token, or missing/incorrect
 env vars.
 
-From Hermes v1.0 onward, the runtime adapter is the official catalog plugin.
-This fork owns only the browser QR onboarding bridge in
-`gateway/platforms/weixin_qr_session.py`; do not look for or restore a bundled
-`plugins/platforms/weixin/adapter.py`.
+The runtime adapter is the official catalog `weixin` plugin. QR login is
+CLI-only (`hermes gateway setup`); do not look for or restore a bundled
+`plugins/platforms/weixin/adapter.py` or web QR onboarding bridge.
 
 ## Quick triage (run in this order)
 

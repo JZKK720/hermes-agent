@@ -9,7 +9,6 @@ applyTo:
   - "data/.env"
   - "data/config.yaml"
   - "INSTALL.md"
-  - "gateway/platforms/weixin_qr_session.py"
 ---
 
 # Fork Sync Update & Fix
@@ -47,10 +46,10 @@ publication does not advance the deployment pin. An `HERMES_FORK_IMAGE`
 mutable `latest` override is explicit image-testing behavior, not the routine
 sync target.
 
-The v1.0-era runtime installs the official `weixin` adapter from the
-upstream catalog at boot. The fork still bakes its dashboard QR session flow
-in `gateway/platforms/weixin_qr_session.py`; there is no bundled
-`plugins/platforms/weixin/adapter.py` to preserve during future syncs.
+The runtime installs the official `weixin` adapter from the upstream
+catalog at boot. There is no bundled `plugins/platforms/weixin/adapter.py` or
+fork web QR module to preserve during future syncs; WeChat QR login runs through
+`hermes gateway setup` in the terminal.
 
 ## Step 3 — Pin weixin base_url in data/config.yaml
 
@@ -232,7 +231,7 @@ curl -s -o /tmp/t.mp3 -w '%{http_code} %{size_download} %{content_type}\n' \
 
 | Fix | Layer | How it propagates |
 |-----|-------|-------------------|
-| `weixin_qr_session.py` normalisation | Source (baked into GHCR image) | `git pull` → GHCR auto-rebuild → `docker compose pull` |
+| `WEIXIN_BASE_URL` normalisation | Official `weixin` plugin + `WEIXIN_BASE_URL` pin | `data/.env` + `data/config.yaml` (no rebuild) |
 | `base_url` pin in `docker/hermes-config.yaml` | Template (bind-mounted as `cli-config.yaml.example`) | `git pull` — used for fresh installs |
 | `base_url` pin in `data/config.yaml` | Runtime config (gitignored) | Deploy script patches it, or run the python one-liner above |
 | `data/.env` cleanup | Local secrets (gitignored) | Manual — remove any `WEIXIN_BASE_URL=https://ilinkai.wechat.com` line |

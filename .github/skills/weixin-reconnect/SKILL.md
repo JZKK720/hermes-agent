@@ -116,14 +116,10 @@ stale, or the session expired (errcode=-14), re-scan the QR code.
    docker restart hermes-gateway
    ```
 
-**The browser QR panel is gone.** The old `hermes dashboard` **Channels** page
-carried a "Set up with QR" button, but that container no longer exists: the
-gateway's own listener serves the Webapp on 9119, and the Weixin onboarding UI
-lived only in the dashboard bundle. The four backend routes
-(`/api/messaging/weixin/onboarding/*`) are still registered, so a UI could be
-rebuilt on them, but nothing in the shipped Webapp calls them. Do not send a
-user to `http://localhost:9119` → **Channels** looking for a Weixin QR button;
-they will not find one.
+**WeChat login is CLI-only.** This fork removed the web QR onboarding module and
+the `/api/messaging/weixin/onboarding/*` endpoints; the official `weixin` plugin
+uses terminal QR login via `hermes gateway setup`. Do not send a user to the
+dashboard looking for a WeChat QR button.
 
 ```bash
 docker compose -f docker-compose.upstream.yml run --rm hermes-gateway hermes gateway setup

@@ -14,7 +14,7 @@ applyTo:
 
 This fork's canonical deployment path is the fork's published GHCR image
 (`ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec`) — built from the fork's source
-(upstream + Weixin QR onboarding + dashboard auth) via the
+(upstream + OpenAI `/v1/audio/*` voice routes and fork patches) via the
 `fork-ghcr-publish.yml` GitHub Actions workflow.
 The pin is the default after checkout; `HERMES_FORK_IMAGE` is for explicit
 override testing only, and a mutable `latest` tag must never be described as
@@ -80,11 +80,15 @@ The deployers use one authoritative state path per lane:
 
 ## Post-install: connect WeChat
 
-Open `http://localhost:9119` in a browser → **Channels** page → click
-**"Set up with QR"** on the WeChat card → scan the QR with the WeChat phone app →
-confirm. Credentials are saved automatically; the gateway restarts.
+Run the terminal QR wizard (no browser QR button exists in this fork):
 
-No terminal, CLI, or TTY required — the web QR onboarding flow handles everything.
+```bash
+docker compose -f docker-compose.upstream.yml run --rm hermes-gateway hermes gateway setup
+```
+
+Pick **Weixin / WeChat** in the menu and scan the ASCII QR code with the WeChat
+phone app. Credentials are saved to `data/.env` and `data/weixin/accounts/`.
+Then run `docker compose -f docker-compose.upstream.yml up -d --force-recreate hermes-gateway`.
 
 ## Routine updates (existing machine)
 

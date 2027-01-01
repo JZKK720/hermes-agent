@@ -33,7 +33,7 @@ services:
       - ./docker/migrate-deployment-security.py:/opt/migrate-deployment-security.py:ro
 
   gateway:
-    # Fork GHCR image — includes Weixin QR onboarding + dashboard auth fixes.
+    # Fork GHCR image — includes OpenAI /v1/audio/* voice routes and fork fixes.
     # Override with HERMES_FORK_IMAGE to use a different image (e.g. upstream Docker Hub).
     image: ${HERMES_FORK_IMAGE:-ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec}
     container_name: hermes
@@ -51,6 +51,7 @@ services:
       - HERMES_HOME=/opt/data
       - GATEWAY_ALLOW_ALL_USERS=false
       - WEIXIN_ALLOW_ALL_USERS=0
+      - HF_HUB_DISABLE_XET=1
     # Voice packages are baked into the image (Dockerfile uv pip install); the old startup
     # `pip show …|| pip install …` prefix was dead weight (the venv ships without `pip`).
     # Pass the subcommand directly so the s6 boot reconciler reads this container's role from

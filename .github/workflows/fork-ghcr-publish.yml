@@ -1,11 +1,13 @@
 name: Fork Docker Build and Publish to GHCR
 
-# Builds the fork's source (upstream + Weixin QR onboarding + dashboard auth)
-# into a Docker image and publishes it to ghcr.io/jzkk720/hermes-agent.
+# Builds the fork's source (upstream + OpenAI /v1/audio/* voice routes +
+# fork deployment/provider patches) into a Docker image and publishes it to
+# ghcr.io/jzkk720/hermes-agent.
 #
 # This workflow runs on every push to main so that fork-specific features
-# (weixin_qr_session.py, web onboarding endpoints, dashboard basic_auth)
-# are baked into the published image — no local build required.
+# (api_server.py /v1/audio/speech and /v1/audio/transcriptions, provider/model
+# fixes, bundled skills) are baked into the published image — no local build
+# required. WeChat QR login uses the official weixin plugin via `hermes gateway setup`.
 #
 # The upstream docker-publish.yml is gated on `github.repository ==
 # 'NousResearch/hermes-agent'` and pushes to Docker Hub, so it never
