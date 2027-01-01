@@ -280,10 +280,10 @@ FROM runtime_base AS python_deps
 # (aiohttp, so no API server). stage2's dependency refresh restores this
 # baseline into volumes that already lost it.
 #
-# Fork lane: this deployment drives TTS/STT from mounted data/config.yaml, so
-# [voice], [edge-tts] and [piper] must be baked rather than installed on first
-# use. They need no fork-side --extra list any more: --all-extras selects every
-# declared extra outside opt-in-extras (kittentts), which is a strict superset.
+# Fork lane: this deployment drives TTS/STT from mounted data/config.yaml and
+# serves /v1/audio/transcriptions on :8642, so `whisper` (faster-whisper) is an
+# explicit --extra because upstream moved it into opt-in-extras (which --all-extras
+# skips and would otherwise lazy-install on first STT call).
 #
 # Source binding is created after the source copy below. setup.py is copied here too: the
 # recorded selection's stamp hashes the packaging files, and must match the full tree copied below.
@@ -296,7 +296,7 @@ RUN touch ./README.md
 # install then runs with an empty cache and re-downloads or rebuilds everything.
 RUN python3 -m pm.build_env --source /opt/hermes --python /usr/local/bin/python3 \
     --cache /opt/hermes/uv-cache \
-    --out /opt/hermes/.venv --no-install-project --sealed --all-extras --record-selection
+    --out /opt/hermes/.venv --no-install-project --sealed --all-extras --extra whisper --record-selection
 
 # Icons render on the runtime environment: Pillow and resvg-py are core
 # dependencies. A stage of its own so the frontend stage keeps building its

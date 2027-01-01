@@ -658,18 +658,33 @@ class PythonEnvironment:
             command.append("--compile-bytecode")
         if no_default_groups:
             command.append("--no-default-groups")
+        expanded_extras = list(extras)
         if all_extras:
-            from pm.features import opt_in_extras
+            if extras:
+                from pm.extras import extra_supported
+                from pm.features import declared_extras, opt_in_extras
+                from pm.workspace import _target_environment
 
-            command.append("--all-extras")
-            for extra in opt_in_extras(source):
-                command += ["--no-extra", extra]
+                target_env = _target_environment(self.python)
+                environment = dict(target_env) if target_env is not None else None
+                skipped = set(opt_in_extras(source)) - set(extras)
+                expanded_extras = sorted(set(extras) | {
+                    extra for extra in declared_extras(source)
+                    if extra not in skipped
+                    and extra_supported(extra, environment=environment, importable=lambda _: False, root=source.resolve())
+                })
+            else:
+                from pm.features import opt_in_extras
+
+                command.append("--all-extras")
+                for extra in opt_in_extras(source):
+                    command += ["--no-extra", extra]
         if no_install_project:
             # --all-packages has no single selected project in uv, so
             # --no-install-project alone does not exclude the root. Name it
             # explicitly without dropping member dependencies or installations.
             command += ["--no-install-project", "--no-install-package", _project_name(source)]
-        for extra in sorted(set(extras)):
+        for extra in sorted(set(expanded_extras)):
             command += ["--extra", extra]
         for group in sorted(set(groups)):
             command += ["--group", group]

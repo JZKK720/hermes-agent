@@ -158,6 +158,35 @@ def test_an_upgrade_to_the_all_extras_image_boots_it_without_a_rebuild(install, 
     assert Facts(runtime_facts_path(root)).get("venv") is None
 
 
+def test_all_extras_image_with_explicit_opt_in_extra_records_it(install, monkeypatch):
+    """A Docker build passing --all-extras plus an explicit --extra whisper must both install and record it."""
+    import pm
+    from pm import build_env
+    from pm.lock import Facts
+
+    root, store = install
+    (root / "pyproject.toml").write_text(
+        PYPROJECT + 'whisper=[]\n[tool.hermes]\nopt-in-extras=["whisper"]\n',
+        encoding="utf-8",
+    )
+    seen = {}
+
+    def fake_build(**kwargs):
+        seen.update(kwargs)
+        return root / "venv/bin/python"
+
+    monkeypatch.setattr(pm, "build_environment", fake_build)
+    assert build_env.main([
+        "--source", str(root), "--out", str(root / "venv"),
+        "--record-selection", "--all-extras", "--extra", "whisper",
+    ]) == 0
+    assert seen["all_extras"] is True
+    assert seen["extras"] == ["whisper"]
+    assert Facts(store / "facts.json").get("venv")["extras"] == [
+        "all", "azure-identity", "fal", "messaging", "otlp", "whisper",
+    ]
+
+
 @pytest.mark.parametrize("selection", [[], ["--group", "dev"]])
 def test_record_selection_refuses_builds_with_no_extras_to_record(install, selection):
     from pm import build_env

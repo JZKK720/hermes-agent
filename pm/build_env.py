@@ -155,7 +155,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sealed=args.sealed, offline=args.offline, explicit=True,
             )
             if args.record_selection:
-                selected = _all_extras_selection(args.source, args.python) if args.all_extras else args.extras
+                selected = (
+                    _all_extras_selection(args.source, args.python) + list(args.extras)
+                    if args.all_extras else list(args.extras)
+                )
                 _record_selection(args.source, selected)
     except (pm.InstallError, OSError, ValueError) as exc:
         print(f"python environment: {exc}", file=sys.stderr)
