@@ -71,7 +71,7 @@ if ($ComposeFile -cne 'docker-compose.windows.yml') {
     throw '[hermes] ERROR: The native Windows installer supports only docker-compose.windows.yml and %USERPROFILE%\.hermes.'
 }
 
-$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:v1.1.1-215.g973cb73@sha256:d69fc2fb1d4aa9717e1315cc37875c003e18b2b0305527c5713a2017d924e9ec'
+$PinnedForkImage = 'ghcr.io/jzkk720/hermes-agent:v1.1.3-214.g381b1b6@sha256:c5b4963b8b0720f484b1d089d67ab09e6fbeaf0d7b6284eb30133f6747a31aa0'
 $RepoRawUrl = $RepoRawUrl.TrimEnd('/')
 if (-not $EnvTemplateUrl) { $EnvTemplateUrl = "$RepoRawUrl/docker/hermes-env.example" }
 if (-not $SecretsGeneratorUrl) { $SecretsGeneratorUrl = "$RepoRawUrl/docker/generate-secrets.ps1" }
