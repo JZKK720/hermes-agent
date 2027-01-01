@@ -62,6 +62,10 @@ OBSERVED = [
     ("router-no-workers", "custom", _status(openai.InternalServerError, 500, {"error": {
         "message": "No available workers (all circuits open or unhealthy)"}}),
      FailoverReason.server_error, True, False),
+    ("router-model-missing-on-node", "custom", _status(openai.InternalServerError, 503, {"error": {
+        "message": "no node available for model 'qwen4-35b-a3b-balanced': no node has this model",
+        "type": "api_error", "code": "model_missing"}}),
+     FailoverReason.model_not_found, False, True),
     # llama-server's router, asked for a model whose file is no longer in its models folder (a chat
     # resumed after the model was removed). The id sits between "model" and "not found".
     ("llama-router-model-not-installed", "custom", _status(openai.BadRequestError, 400, {"error": {

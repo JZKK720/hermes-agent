@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, Optional, Sequence
 
-from agent.error_classifier_missing_model import _MODEL_NOT_FOUND_MATCHERS
+from agent.error_classifier_missing_model import _MODEL_NOT_FOUND_MATCHERS, names_missing_model
 from agent.provider_error_resets import body_reset
 from agent.retry_utils import (
     _from_cause_chain, _status_of, parse_retry_after_seconds, provider_error_source, reset_delay_from_message, reset_envelope,
@@ -831,7 +831,8 @@ _ERROR_CODE_VERDICTS: dict[str, Verdict] = {
     **dict.fromkeys(("resource_exhausted", "throttled", "rate_limit_exceeded"),
                     _v(_R.rate_limit, should_rotate_credential=True)),
     **dict.fromkeys(_BILLING_ERROR_CODES, _V_BILLING),
-    **dict.fromkeys(("model_not_found", "model_not_available", "invalid_model"), _V_MODEL_NOT_FOUND),
+    **dict.fromkeys(("model_missing", "model_not_found", "model_not_available", "invalid_model"),
+                    _V_MODEL_NOT_FOUND),
     **dict.fromkeys((*_CONTEXT_OVERFLOW_ERROR_CODES, "max_tokens_exceeded"), _V_CONTEXT_OVERFLOW),
     **dict.fromkeys(_MEMORY_CEILING_ERROR_CODES, _V_OVERLOADED),
     "invalid_encrypted_content": _V_INVALID_ENCRYPTED,
@@ -1668,6 +1669,13 @@ def _is_connect_flavored_refusal(msg: str) -> bool:
     return any(p in msg for p in _CONNECT_REFUSAL_PATTERNS) or bool(_CONNECT_TO_UPSTREAM_RE.search(msg))
 
 
+def _status_503(c: _Ctx) -> Verdict:
+    if c.code in {"model_missing", "model_not_found", "model_not_available", "invalid_model"} \
+            or names_missing_model(c.msg):
+        return _V_MODEL_NOT_FOUND
+    return _first_match(_RESPONSE_SIZE.sub(" ", c.msg), _OVERFLOW_AS_5XX_RULES) or _V_OVERLOADED
+
+
 # Connection wording inside a 401 means the proxy never reached its upstream, so the credential
 # was never judged: retrying is right, rotating/benching on a blip would not be.
 def _status_401(c: _Ctx) -> Verdict:
@@ -1700,8 +1708,8 @@ _STATUS_HANDLERS: dict[int, Callable[[_Ctx], Verdict]] = {
                     else _V_RATE_LIMIT if any(p in c.msg for p in _RATE_LIMIT_PATTERNS) else _V_PAYLOAD_TOO_LARGE),
     422: lambda c: _classify_image_tool_422(c),
     429: _status_429, 500: _status_5xx, 502: _status_5xx,
-    503: lambda c: _first_match(_RESPONSE_SIZE.sub(" ", c.msg), _OVERFLOW_AS_5XX_RULES) or _V_OVERLOADED,
-    529: lambda c: _first_match(_RESPONSE_SIZE.sub(" ", c.msg), _OVERFLOW_AS_5XX_RULES) or _V_OVERLOADED,
+    503: _status_503,
+    529: _status_503,
 }
 
 
