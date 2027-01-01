@@ -38,6 +38,11 @@ class OllamaCloudProfile(ProviderProfile):
 ollama_cloud = OllamaCloudProfile(
     name="ollama-cloud", aliases=("ollama_cloud",), default_aux_model="nemotron-3-nano:30b",
     env_vars=("OLLAMA_API_KEY",), base_url="https://ollama.com/v1",
+    model_capabilities={
+        "deepseek-v4.1-flash:1214-cloud": {
+            "supports_vision": True,
+        },
+    },
 )
 
 register_provider(ollama_cloud)

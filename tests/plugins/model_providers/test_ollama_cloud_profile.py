@@ -163,6 +163,22 @@ class TestOllamaCloudCapabilityGating:
         assert extra_body == {}
         assert top_level == {}
 
+    def test_deepseek_flash_snapshot_keeps_vision_when_catalog_offline(
+        self, monkeypatch, ollama_cloud_profile
+    ):
+        from agent import models_dev
+
+        monkeypatch.setattr(models_dev, "_get_provider_models", lambda *args, **kwargs: None)
+
+        capabilities = models_dev.get_model_capabilities(
+            "ollama-cloud",
+            "deepseek-v4.1-flash:1214-cloud",
+            allow_network=False,
+        )
+
+        assert capabilities is not None
+        assert capabilities.supports_vision is True
+
 class TestOllamaModelSupportsThinking:
     """The /api/show capability probe used to resolve supports_reasoning."""
 
