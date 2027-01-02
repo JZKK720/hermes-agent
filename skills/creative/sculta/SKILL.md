@@ -17,8 +17,8 @@ Pure-Rust headless 3D modeling engine (~6–9 MB native / ~3 MB WASM). Evaluates
 
 ## 1. Interface & On-Demand Reference
 
-- **MCP (preferred):** `sculta-mcp --root <project-dir>` or `npx -y -p sculta-3d sculta-mcp --root <project-dir>` (`eval`, `inspect`, `tx`, `export`; optional `--log <path>` / `SCULTA_MCP_LOG` JSONL journal; `--root` / `SCULTA_MCP_ROOT` confines file I/O). `tools/list` already embeds the compact `Sculta-Pipe` reference. Load advanced topics only when needed: `inspect({ topic: "patterns"|"deform"|"curves"|"uv"|"remesh"|"scene"|"stdlib"|"limits" })` or MCP `resources/read` (`sculta://spec/...`).
-- **CLI:** `sculta spec`, `sculta spec --topic <name>`, `sculta spec --gbnf`, `sculta lint --json <file>`, `sculta ledger <session.jsonl>`, `sculta convert <in> -o <out>`, or single-shot:
+- **MCP (preferred):** `sculta-mcp --root <project-dir>` (preinstalled in managed images), or use the pinned fallback `npx -y -p sculta-3d@0.6.0 sculta-mcp --root <project-dir>` (`eval`, `inspect`, `tx`, `export`; optional `--log <path>` / `SCULTA_MCP_LOG` JSONL journal; `--root` / `SCULTA_MCP_ROOT` confines file I/O). `tools/list` already embeds the compact `Sculta-Pipe` reference. Load advanced topics only when needed: `inspect({ topic: "patterns"|"deform"|"curves"|"uv"|"remesh"|"scene"|"stdlib"|"limits" })` or MCP `resources/read` (`sculta://spec/...`).
+- **CLI:** `sculta spec`, `sculta spec --topic <name>`, `sculta spec --gbnf`, `sculta lint --json <file>`, `sculta ledger <session.jsonl>`, `sculta convert <in> -o <out>`, or single-shot. On a host without the preinstalled binary, prefix a CLI command with `npx -y -p sculta-3d@0.6.0`:
   ```bash
   sculta eval --strict --critique --profile visual --scene --out scene.glb --render preview.png --view quad --size 1024 < script.sculta
   ```
